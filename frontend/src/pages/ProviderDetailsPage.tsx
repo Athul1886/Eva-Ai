@@ -13,6 +13,12 @@ import {
   normalizeProviderCategory,
 } from '../utils/providerAuth';
 import { eventsApi, getStoredAccessToken } from '../api/api';
+import { PublicProviderVerification } from '../types/verification';
+import {
+  getPublicProviderVerification,
+  getVerificationTypeLabel,
+  VERIFICATION_EVENT_NAME,
+} from '../utils/verificationStore';
 
 export const ProviderDetailsPage: React.FC = () => {
   const { providerId } = useParams<{ providerId: string }>();
@@ -27,6 +33,24 @@ export const ProviderDetailsPage: React.FC = () => {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isContactUnlocked, setIsContactUnlocked] = useState<boolean>(false);
   const [, setAvailabilityVersion] = useState<number>(0);
+  const [publicVerification, setPublicVerification] = useState<PublicProviderVerification>({
+    status: 'NOT_SUBMITTED',
+    isVerified: false,
+  });
+
+  // Sync safe public verification information (never exposes sensitive documents or admin remarks)
+  useEffect(() => {
+    const syncPublicVerification = () => {
+      if (provider?.id || providerId) {
+        setPublicVerification(
+          getPublicProviderVerification(provider?.id || providerId, account?.email)
+        );
+      }
+    };
+    syncPublicVerification();
+    window.addEventListener(VERIFICATION_EVENT_NAME, syncPublicVerification);
+    return () => window.removeEventListener(VERIFICATION_EVENT_NAME, syncPublicVerification);
+  }, [provider?.id, providerId, account?.email]);
 
   // Reset selected gallery image and package when navigating between different providers
   useEffect(() => {
@@ -522,9 +546,10 @@ export const ProviderDetailsPage: React.FC = () => {
                       <span className="px-3 py-1 rounded-xl bg-surface-container-lowest/90 backdrop-blur-md text-xs font-semibold text-on-surface border border-surface-container-highest/60">
                         {provider.yearsExperience} {provider.yearsExperience === 1 ? 'Year' : 'Years'} Experience
                       </span>
-                      {account?.approvalStatus === 'APPROVED' && (
-                        <span className="px-3 py-1 rounded-xl bg-emerald-500/20 backdrop-blur-md text-xs font-bold text-emerald-400 border border-emerald-500/30">
-                          Verified Partner
+                      {publicVerification.isVerified && (
+                        <span className="inline-flex items-center gap-1 px-3 py-1 rounded-xl bg-emerald-500/20 backdrop-blur-md text-xs font-bold text-emerald-400 border border-emerald-500/30">
+                          <Icon name="verified" className="text-[14px]" />
+                          <span>Verified Partner</span>
                         </span>
                       )}
                     </div>
@@ -718,7 +743,7 @@ export const ProviderDetailsPage: React.FC = () => {
                   <div className="p-3 rounded-xl bg-surface-container border border-surface-container-highest/40">
                     <span className="text-on-surface-variant block text-[10px] uppercase">Experience</span>
                     <span className="text-on-surface font-semibold">
-                      {provider.yearsExperience === 0 ? '0 Years Experience' : `${provider.yearsExperience} ${provider.yearsExperience === 1 ? 'Year' : 'Years'} Verified`}
+                      {provider.yearsExperience === 0 ? '0 Years Experience' : `${provider.yearsExperience} ${provider.yearsExperience === 1 ? 'Year' : 'Years'} Experience`}
                     </span>
                   </div>
                 </div>
@@ -1362,16 +1387,75 @@ export const ProviderDetailsPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Eva-Ai Marketplace Guarantee */}
-              <div className="rounded-3xl bg-gradient-to-b from-primary/10 to-surface-container-high/60 backdrop-blur-xl border border-primary/25 p-6 space-y-3">
-                <div className="w-10 h-10 rounded-xl bg-primary/20 text-primary flex items-center justify-center">
-                  <Icon name="verified_user" className="text-[20px]" />
+              {/* Safe Public Verification Status Card */}
+              <div className="rounded-3xl bg-gradient-to-b from-primary/10 to-surface-container-high/60 backdrop-blur-xl border border-primary/25 p-6 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div
+                      className={`w-10 h-10 rounded-xl flex items-center justify-center ${
+                        publicVerification.isVerified
+                          ? 'bg-emerald-500/20 text-emerald-400'
+                          : 'bg-primary/20 text-primary'
+                      }`}
+                    >
+                      <Icon
+                        name={publicVerification.isVerified ? 'verified' : 'verified_user'}
+                        className="text-[20px]"
+                      />
+                    </div>
+                    <div>
+                      <h4 className="font-title-md text-sm font-bold text-on-surface">
+                        Verification Status
+                      </h4>
+                      <span className="text-[11px] text-on-surface-variant">
+                        Public trust summary
+                      </span>
+                    </div>
+                  </div>
+
+                  {publicVerification.isVerified && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 text-[11px] font-bold uppercase tracking-wider">
+                      <Icon name="verified" className="text-[13px]" />
+                      <span>Verified</span>
+                    </span>
+                  )}
                 </div>
-                <h4 className="font-title-md text-sm font-bold text-on-surface">
-                  Eva-Ai Verified Standard
-                </h4>
-                <p className="text-xs text-on-surface-variant leading-relaxed">
-                  Every vendor on Eva-Ai undergoes identity verification, past event portfolio audits, and service level agreements.
+
+                <div className="grid grid-cols-2 gap-3 text-xs pt-1">
+                  <div className="p-3 rounded-xl bg-surface-container-low border border-surface-container-highest/50">
+                    <span className="text-[10px] uppercase text-on-surface-variant block">
+                      Verification Type
+                    </span>
+                    <span className="font-semibold text-on-surface mt-0.5 block">
+                      {publicVerification.verificationType
+                        ? getVerificationTypeLabel(publicVerification.verificationType)
+                        : 'Not Specified'}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-surface-container-low border border-surface-container-highest/50">
+                    <span className="text-[10px] uppercase text-on-surface-variant block">
+                      Status
+                    </span>
+                    <span
+                      className={`font-semibold mt-0.5 block ${
+                        publicVerification.isVerified
+                          ? 'text-emerald-400'
+                          : publicVerification.status === 'PENDING'
+                          ? 'text-amber-300'
+                          : 'text-on-surface-variant'
+                      }`}
+                    >
+                      {publicVerification.isVerified
+                        ? 'Verified'
+                        : publicVerification.status === 'PENDING'
+                        ? 'Pending Review'
+                        : 'Not Verified'}
+                    </span>
+                  </div>
+                </div>
+
+                <p className="text-[11px] text-on-surface-variant/80 leading-relaxed">
+                  Eva-Ai protects partner privacy by displaying only verification status and type publicly. Private identity documents and registration numbers are never shown here.
                 </p>
               </div>
             </div>

@@ -1,0 +1,710 @@
+import React, { useEffect, useState } from 'react';
+import Icon from '../common/Icon';
+import {
+  GSTReviewDetails,
+  ProviderVerification,
+  VerificationDocument,
+  VerificationStatus,
+} from '../../types/verification';
+import {
+  CLEARTAX_GST_SEARCH_URL,
+  EMPTY_GST_REVIEW_DETAILS,
+  formatFileSize,
+  getDocumentTypeLabel,
+  getVerificationByProviderId,
+  reviewProviderVerification,
+  VERIFICATION_EVENT_NAME,
+} from '../../utils/verificationStore';
+import {
+  VerificationStatusBadge,
+  VerificationTypeBadge,
+} from './VerificationStatusBadge';
+
+interface AdminVerificationReviewPanelProps {
+  providerId: string;
+  providerName: string;
+  businessName: string;
+  category: string;
+  email: string;
+}
+
+type ReviewActionStatus = Extract<
+  VerificationStatus,
+  'VERIFIED' | 'REJECTED' | 'RESUBMISSION_REQUIRED'
+>;
+
+export const AdminVerificationReviewPanel: React.FC<AdminVerificationReviewPanelProps> = ({
+  providerId,
+  providerName,
+  businessName,
+  category,
+  email,
+}) => {
+  const [verification, setVerification] = useState<ProviderVerification | null>(() =>
+    getVerificationByProviderId(providerId, email)
+  );
+  const [gstDetails, setGstDetails] = useState<GSTReviewDetails>(
+    () => verification?.gstReviewDetails || { ...EMPTY_GST_REVIEW_DETAILS }
+  );
+  const [adminRemarks, setAdminRemarks] = useState<string>(verification?.adminRemarks || '');
+  const [reasonInput, setReasonInput] = useState<string>(verification?.rejectionReason || '');
+  const [copiedGstin, setCopiedGstin] = useState(false);
+  const [pendingReviewAction, setPendingReviewAction] = useState<ReviewActionStatus | null>(null);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [reviewSuccess, setReviewSuccess] = useState<string | null>(null);
+  const [previewDoc, setPreviewDoc] = useState<VerificationDocument | null>(null);
+
+  useEffect(() => {
+    const sync = () => {
+      const latest = getVerificationByProviderId(providerId, email);
+      setVerification(latest);
+      if (latest?.gstReviewDetails) {
+        setGstDetails(latest.gstReviewDetails);
+      }
+    };
+    sync();
+    window.addEventListener(VERIFICATION_EVENT_NAME, sync);
+    return () => window.removeEventListener(VERIFICATION_EVENT_NAME, sync);
+  }, [providerId, email]);
+
+  const handleCopyGstin = async () => {
+    if (!verification?.gstin) return;
+    try {
+      await navigator.clipboard.writeText(verification.gstin);
+      setCopiedGstin(true);
+      setTimeout(() => setCopiedGstin(false), 2000);
+    } catch {
+      setCopiedGstin(false);
+    }
+  };
+
+  const handleOpenClearTax = () => {
+    window.open(CLEARTAX_GST_SEARCH_URL, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleInitiateReviewAction = (action: ReviewActionStatus) => {
+    setReviewError(null);
+    setReviewSuccess(null);
+
+    if ((action === 'REJECTED' || action === 'RESUBMISSION_REQUIRED') && !reasonInput.trim()) {
+      setReviewError(
+        action === 'REJECTED'
+          ? 'Please enter an admin rejection reason before rejecting.'
+          : 'Please enter clear resubmission instructions/reason before requesting resubmission.'
+      );
+      return;
+    }
+
+    setPendingReviewAction(action);
+  };
+
+  const handleConfirmReviewAction = () => {
+    if (!pendingReviewAction) return;
+
+    const updated = reviewProviderVerification({
+      providerId,
+      providerMeta: {
+        providerName,
+        businessName,
+        category,
+        email,
+        verificationType: verification?.verificationType || 'FREELANCER',
+        gstin: verification?.gstin,
+      },
+      status: pendingReviewAction,
+      reviewedBy: 'Master Admin',
+      rejectionReason:
+        pendingReviewAction === 'REJECTED' || pendingReviewAction === 'RESUBMISSION_REQUIRED'
+          ? reasonInput.trim()
+          : undefined,
+      adminRemarks: adminRemarks.trim(),
+      gstReviewDetails:
+        verification?.verificationType === 'GST_REGISTERED' ? gstDetails : undefined,
+    });
+
+    setVerification(updated);
+    setPendingReviewAction(null);
+    setReviewError(null);
+    setReviewSuccess(
+      `Verification status updated to ${updated.status.replace('_', ' ')} (frontend review state).`
+    );
+  };
+
+  const formatDate = (iso?: string) => {
+    if (!iso) return 'Not available';
+    try {
+      return new Date(iso).toLocaleString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    } catch {
+      return iso;
+    }
+  };
+
+  return (
+    <section className="p-6 sm:p-8 rounded-3xl bg-surface-container-high/60 backdrop-blur-xl border border-surface-container-highest/60 shadow-xl space-y-6">
+      {/* Section Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-surface-container pb-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Icon name="verified_user" className="text-primary text-[22px]" />
+            <h2 className="font-title-lg font-bold text-on-surface">Verification Details</h2>
+            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-surface-container text-outline border border-surface-container-highest">
+              Manual Admin Review (Frontend Only)
+            </span>
+          </div>
+          <p className="text-xs text-on-surface-variant">
+            Inspect submitted verification credentials and record the manual admin review outcome.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <VerificationTypeBadge type={verification?.verificationType} />
+          <VerificationStatusBadge status={verification?.status || 'NOT_SUBMITTED'} size="md" />
+        </div>
+      </div>
+
+      {/* Feedback Alerts */}
+      {reviewSuccess && (
+        <div className="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-xs font-semibold flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Icon name="check_circle" className="text-[18px] shrink-0" />
+            <span>{reviewSuccess}</span>
+          </div>
+          <button type="button" onClick={() => setReviewSuccess(null)}>
+            <Icon name="close" className="text-[16px]" />
+          </button>
+        </div>
+      )}
+
+      {reviewError && (
+        <div className="p-3.5 rounded-2xl bg-error/15 border border-error/35 text-error text-xs font-semibold flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Icon name="error" className="text-[18px] shrink-0" />
+            <span>{reviewError}</span>
+          </div>
+          <button type="button" onClick={() => setReviewError(null)}>
+            <Icon name="close" className="text-[16px]" />
+          </button>
+        </div>
+      )}
+
+      {!verification ? (
+        <div className="p-6 rounded-2xl bg-surface-container/70 border border-surface-container-highest/60 text-center space-y-2">
+          <Icon name="pending_actions" className="text-[32px] text-outline mx-auto" />
+          <p className="text-sm font-bold text-on-surface">
+            No Verification Submission Found
+          </p>
+          <p className="text-xs text-on-surface-variant max-w-md mx-auto">
+            This provider has not submitted GSTIN or freelancer supporting documents in the current frontend session yet.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-6">
+          {/* GST-REGISTERED REVIEW UI */}
+          {verification.verificationType === 'GST_REGISTERED' && (
+            <div className="space-y-6">
+              {/* GSTIN Card & ClearTax External Check */}
+              <div className="p-5 rounded-2xl bg-surface-container/80 border border-primary/25 space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div>
+                    <span className="text-[10px] uppercase tracking-wider font-bold text-outline block">
+                      Provider / Business Name
+                    </span>
+                    <p className="text-sm font-bold text-on-surface mt-1">
+                      {verification.businessName || businessName}
+                    </p>
+                    <p className="text-xs text-on-surface-variant">
+                      Rep: {verification.providerName || providerName}
+                    </p>
+                  </div>
+
+                  <div>
+                    <span className="text-[10px] uppercase tracking-wider font-bold text-outline block">
+                      Submitted GSTIN
+                    </span>
+                    <div className="flex items-center gap-2 mt-1">
+                      <span className="font-mono text-sm sm:text-base font-bold text-primary tracking-wider bg-surface-container-low px-3 py-1.5 rounded-xl border border-surface-container-highest">
+                        {verification.gstin || 'Not provided'}
+                      </span>
+                      {verification.gstin && (
+                        <button
+                          type="button"
+                          onClick={handleCopyGstin}
+                          className="px-3 py-1.5 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs font-semibold border border-surface-container-highest flex items-center gap-1 transition-colors"
+                          title="Copy GSTIN to clipboard"
+                        >
+                          <Icon name={copiedGstin ? 'check' : 'content_copy'} className="text-[14px] text-primary" />
+                          <span>{copiedGstin ? 'Copied' : 'Copy'}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col justify-between items-start md:items-end gap-2">
+                    <span className="text-[10px] uppercase tracking-wider font-bold text-outline">
+                      External Verification Reference
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleOpenClearTax}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-primary hover:bg-tertiary text-on-primary text-xs font-bold transition-all shadow-[0_0_15px_rgba(242,202,80,0.25)]"
+                    >
+                      <span>Verify GSTIN on ClearTax</span>
+                      <Icon name="open_in_new" className="text-[16px]" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Manual Admin-Entered GST Information Fields */}
+              <div className="p-5 rounded-2xl bg-surface-container-low/80 border border-surface-container-highest/60 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-surface-container pb-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-on-surface flex items-center gap-2">
+                      <Icon name="edit_document" className="text-primary text-[18px]" />
+                      <span>Manual GST Review Details</span>
+                    </h3>
+                    <p className="text-xs text-on-surface-variant mt-0.5">
+                      Copy the GSTIN above, verify it manually on ClearTax, and record the observed details below.
+                    </p>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px] font-bold uppercase tracking-wider shrink-0">
+                    Admin-Entered (Not Auto-Fetched)
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-outline uppercase tracking-wider mb-1">
+                      Legal Business Name (Admin-Entered)
+                    </label>
+                    <input
+                      type="text"
+                      value={gstDetails.legalBusinessName}
+                      onChange={(e) =>
+                        setGstDetails({ ...gstDetails, legalBusinessName: e.target.value })
+                      }
+                      placeholder="e.g. Malabar Royal Hospitality Pvt Ltd"
+                      className="w-full h-10 px-3 rounded-xl bg-surface-container text-on-surface border border-surface-container-highest/60 focus:outline-none focus:border-primary"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-outline uppercase tracking-wider mb-1">
+                      Trade Name (Admin-Entered)
+                    </label>
+                    <input
+                      type="text"
+                      value={gstDetails.tradeName}
+                      onChange={(e) =>
+                        setGstDetails({ ...gstDetails, tradeName: e.target.value })
+                      }
+                      placeholder="e.g. Malabar Royal Banquets"
+                      className="w-full h-10 px-3 rounded-xl bg-surface-container text-on-surface border border-surface-container-highest/60 focus:outline-none focus:border-primary"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-outline uppercase tracking-wider mb-1">
+                      GSTIN Status (Admin-Entered)
+                    </label>
+                    <input
+                      type="text"
+                      value={gstDetails.gstinStatus}
+                      onChange={(e) =>
+                        setGstDetails({ ...gstDetails, gstinStatus: e.target.value })
+                      }
+                      placeholder="e.g. Active / Cancelled / Suspended"
+                      className="w-full h-10 px-3 rounded-xl bg-surface-container text-on-surface border border-surface-container-highest/60 focus:outline-none focus:border-primary"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-outline uppercase tracking-wider mb-1">
+                      Registration Date (Admin-Entered)
+                    </label>
+                    <input
+                      type="text"
+                      value={gstDetails.registrationDate}
+                      onChange={(e) =>
+                        setGstDetails({ ...gstDetails, registrationDate: e.target.value })
+                      }
+                      placeholder="e.g. 2021-04-18"
+                      className="w-full h-10 px-3 rounded-xl bg-surface-container text-on-surface border border-surface-container-highest/60 focus:outline-none focus:border-primary"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-outline uppercase tracking-wider mb-1">
+                      Taxpayer Type (Admin-Entered)
+                    </label>
+                    <input
+                      type="text"
+                      value={gstDetails.taxpayerType}
+                      onChange={(e) =>
+                        setGstDetails({ ...gstDetails, taxpayerType: e.target.value })
+                      }
+                      placeholder="e.g. Regular / Composition"
+                      className="w-full h-10 px-3 rounded-xl bg-surface-container text-on-surface border border-surface-container-highest/60 focus:outline-none focus:border-primary"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-outline uppercase tracking-wider mb-1">
+                      Business Constitution (Admin-Entered)
+                    </label>
+                    <input
+                      type="text"
+                      value={gstDetails.businessConstitution}
+                      onChange={(e) =>
+                        setGstDetails({ ...gstDetails, businessConstitution: e.target.value })
+                      }
+                      placeholder="e.g. Proprietorship / Partnership / Pvt Ltd"
+                      className="w-full h-10 px-3 rounded-xl bg-surface-container text-on-surface border border-surface-container-highest/60 focus:outline-none focus:border-primary"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-semibold text-outline uppercase tracking-wider mb-1">
+                      Registered Address (Admin-Entered)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={gstDetails.registeredAddress}
+                      onChange={(e) =>
+                        setGstDetails({ ...gstDetails, registeredAddress: e.target.value })
+                      }
+                      placeholder="Registered business address observed during manual GST check..."
+                      className="w-full p-3 rounded-xl bg-surface-container text-on-surface border border-surface-container-highest/60 focus:outline-none focus:border-primary resize-none"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* FREELANCER DOCUMENT REVIEW UI */}
+          {verification.verificationType === 'FREELANCER' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-on-surface flex items-center gap-2">
+                  <Icon name="folder_shared" className="text-secondary text-[18px]" />
+                  <span>Submitted Verification Documents ({verification.documents.length})</span>
+                </h3>
+                <span className="text-xs text-on-surface-variant">
+                  Submitted: {formatDate(verification.submittedAt)}
+                </span>
+              </div>
+
+              {verification.documents.length === 0 ? (
+                <div className="p-5 rounded-2xl bg-surface-container border border-surface-container-highest/60 text-xs text-on-surface-variant text-center">
+                  No documents attached to this submission.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {verification.documents.map((doc) => {
+                    const isImage = doc.fileType.startsWith('image/');
+                    return (
+                      <div
+                        key={doc.id}
+                        className="p-4 rounded-2xl bg-surface-container/80 border border-surface-container-highest/80 space-y-3 flex flex-col justify-between"
+                      >
+                        <div className="space-y-2.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-secondary/15 text-secondary border border-secondary/30">
+                              {getDocumentTypeLabel(doc.documentType)}
+                            </span>
+                            <span className="text-[11px] text-outline">
+                              {formatFileSize(doc.fileSize)}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-3">
+                            {isImage && doc.previewUrl ? (
+                              <img
+                                src={doc.previewUrl}
+                                alt={doc.fileName}
+                                className="w-12 h-12 rounded-xl object-cover border border-surface-container-highest shrink-0"
+                              />
+                            ) : (
+                              <div className="w-12 h-12 rounded-xl bg-primary/15 text-primary border border-primary/30 flex items-center justify-center shrink-0">
+                                <Icon
+                                  name={isImage ? 'image' : 'picture_as_pdf'}
+                                  className="text-[22px]"
+                                />
+                              </div>
+                            )}
+
+                            <div className="min-w-0">
+                              <p className="text-xs sm:text-sm font-bold text-on-surface truncate">
+                                {doc.fileName}
+                              </p>
+                              <p className="text-[11px] text-on-surface-variant">
+                                Uploaded: {formatDate(doc.uploadedAt || verification.submittedAt)}
+                              </p>
+                            </div>
+                          </div>
+
+                          {doc.description && (
+                            <p className="text-xs text-on-surface-variant bg-surface-container-low p-2.5 rounded-xl border border-surface-container-highest/40">
+                              {doc.description}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2 pt-2 border-t border-surface-container-highest/40">
+                          {doc.previewUrl ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setPreviewDoc(doc)}
+                                className="flex-1 py-2 px-3 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs font-semibold border border-surface-container-highest flex items-center justify-center gap-1.5"
+                              >
+                                <Icon name="visibility" className="text-[15px]" />
+                                <span>Preview</span>
+                              </button>
+                              <a
+                                href={doc.previewUrl}
+                                download={doc.fileName}
+                                className="flex-1 py-2 px-3 rounded-xl bg-primary/15 hover:bg-primary/25 text-primary text-xs font-bold border border-primary/30 flex items-center justify-center gap-1.5"
+                              >
+                                <Icon name="download" className="text-[15px]" />
+                                <span>Download</span>
+                              </a>
+                            </>
+                          ) : (
+                            <span className="text-[11px] text-outline italic">
+                              Seeded frontend demo metadata (no binary file uploaded in this session).
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Current Review Summary (if reviewed or has reason) */}
+          {(verification.reviewedAt || verification.rejectionReason || verification.adminRemarks) && (
+            <div className="p-4 rounded-2xl bg-surface-container/60 border border-surface-container-highest/60 space-y-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-bold uppercase tracking-wider text-outline text-[11px]">
+                  Recorded Review Summary
+                </span>
+                {verification.reviewedAt && (
+                  <span className="text-on-surface-variant">
+                    Reviewed by <strong>{verification.reviewedBy || 'Admin'}</strong> on{' '}
+                    {formatDate(verification.reviewedAt)}
+                  </span>
+                )}
+              </div>
+              {verification.rejectionReason && (
+                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-200">
+                  <strong>Reason / Instructions:</strong> {verification.rejectionReason}
+                </div>
+              )}
+              {verification.adminRemarks && (
+                <p className="text-on-surface-variant">
+                  <strong>Admin Remarks:</strong> {verification.adminRemarks}
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Admin Review Decision Panel */}
+          <div className="p-5 rounded-2xl bg-surface-container-lowest/70 border border-surface-container-highest/80 space-y-4">
+            <h3 className="text-sm font-bold text-on-surface flex items-center gap-2">
+              <Icon name="gavel" className="text-primary text-[18px]" />
+              <span>Admin Verification Decision</span>
+            </h3>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              <div>
+                <label className="block text-[11px] font-semibold text-outline uppercase tracking-wider mb-1.5">
+                  Rejection / Resubmission Reason{' '}
+                  <span className="text-secondary">(Required for Reject / Resubmission)</span>
+                </label>
+                <textarea
+                  rows={3}
+                  value={reasonInput}
+                  onChange={(e) => {
+                    setReasonInput(e.target.value);
+                    if (reviewError) setReviewError(null);
+                  }}
+                  placeholder="Provide clear reason if rejecting, or instructions for what documents to resubmit..."
+                  className="w-full p-3 rounded-xl bg-surface-container text-on-surface border border-surface-container-highest/60 focus:outline-none focus:border-primary resize-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-outline uppercase tracking-wider mb-1.5">
+                  Internal Admin Remarks (Optional)
+                </label>
+                <textarea
+                  rows={3}
+                  value={adminRemarks}
+                  onChange={(e) => setAdminRemarks(e.target.value)}
+                  placeholder="Internal review notes (not shown publicly to customers)..."
+                  className="w-full p-3 rounded-xl bg-surface-container text-on-surface border border-surface-container-highest/60 focus:outline-none focus:border-primary resize-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => handleInitiateReviewAction('VERIFIED')}
+                className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-[0_0_12px_rgba(16,185,129,0.25)] transition-all"
+              >
+                <Icon name="verified" className="text-[16px]" />
+                <span>Mark as Verified</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleInitiateReviewAction('RESUBMISSION_REQUIRED')}
+                className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-[0_0_12px_rgba(245,158,11,0.25)] transition-all"
+              >
+                <Icon name="refresh" className="text-[16px]" />
+                <span>Request Resubmission</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleInitiateReviewAction('REJECTED')}
+                className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-[0_0_12px_rgba(244,63,94,0.25)] transition-all"
+              >
+                <Icon name="cancel" className="text-[16px]" />
+                <span>Reject</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirmation Dialog */}
+      {pendingReviewAction && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150">
+          <div className="max-w-md w-full rounded-3xl bg-surface-container-high border border-surface-container-highest p-6 space-y-5 shadow-2xl">
+            <div className="flex items-center gap-3">
+              <div
+                className={`w-11 h-11 rounded-2xl flex items-center justify-center ${
+                  pendingReviewAction === 'VERIFIED'
+                    ? 'bg-emerald-500/20 text-emerald-400'
+                    : pendingReviewAction === 'RESUBMISSION_REQUIRED'
+                    ? 'bg-amber-500/20 text-amber-400'
+                    : 'bg-rose-500/20 text-rose-400'
+                }`}
+              >
+                <Icon
+                  name={
+                    pendingReviewAction === 'VERIFIED'
+                      ? 'verified'
+                      : pendingReviewAction === 'RESUBMISSION_REQUIRED'
+                      ? 'refresh'
+                      : 'cancel'
+                  }
+                  className="text-[22px]"
+                />
+              </div>
+              <div>
+                <h3 className="font-title-md font-bold text-on-surface">
+                  Confirm Verification Review
+                </h3>
+                <p className="text-xs text-on-surface-variant">
+                  Frontend demonstration state update
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2 text-xs sm:text-sm text-on-surface-variant">
+              <p>
+                Set verification status for <strong className="text-on-surface">{businessName}</strong> to{' '}
+                <strong className="text-primary">{pendingReviewAction.replace('_', ' ')}</strong>?
+              </p>
+              {(pendingReviewAction === 'REJECTED' || pendingReviewAction === 'RESUBMISSION_REQUIRED') && (
+                <div className="p-3 rounded-xl bg-surface-container border border-surface-container-highest text-xs text-on-surface">
+                  <strong>Reason:</strong> {reasonInput.trim()}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setPendingReviewAction(null)}
+                className="px-4 py-2 rounded-xl bg-surface-container hover:bg-surface-container-highest text-on-surface text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmReviewAction}
+                className="px-4 py-2 rounded-xl bg-primary hover:bg-tertiary text-on-primary text-xs font-bold flex items-center gap-1.5"
+              >
+                <Icon name="check" className="text-[15px]" />
+                <span>Confirm &amp; Record</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Document Preview Modal */}
+      {previewDoc && previewDoc.previewUrl && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+          onClick={() => setPreviewDoc(null)}
+        >
+          <div
+            className="max-w-3xl w-full bg-surface-container-high rounded-3xl border border-surface-container-highest shadow-2xl p-5 sm:p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-surface-container pb-3">
+              <div className="min-w-0">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-secondary">
+                  {getDocumentTypeLabel(previewDoc.documentType)}
+                </span>
+                <h4 className="text-base font-bold text-on-surface truncate">
+                  {previewDoc.fileName}
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewDoc(null)}
+                className="p-2 rounded-xl bg-surface-container hover:bg-surface-container-highest text-on-surface"
+              >
+                <Icon name="close" className="text-[18px]" />
+              </button>
+            </div>
+
+            <div className="max-h-[70vh] overflow-auto rounded-2xl bg-surface-container-lowest border border-surface-container flex items-center justify-center p-2">
+              {previewDoc.fileType.startsWith('image/') ? (
+                <img
+                  src={previewDoc.previewUrl}
+                  alt={previewDoc.fileName}
+                  className="max-h-[64vh] w-auto object-contain rounded-xl"
+                />
+              ) : (
+                <iframe
+                  src={previewDoc.previewUrl}
+                  title={previewDoc.fileName}
+                  className="w-full h-[64vh] rounded-xl bg-white"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+};
+
+export default AdminVerificationReviewPanel;

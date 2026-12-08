@@ -1,6 +1,7 @@
 import { ProviderAccount, ProviderSession, ProviderCategoryType, CategorySpecificData } from '../types/provider';
 import { Booking, BookingStatus } from '../types/booking';
 import { Provider } from '../types/service';
+import { getPublicProviderVerification } from './verificationStore';
 import {
   authApi,
   providersApi,
@@ -1072,7 +1073,10 @@ export function mapProviderAccountToDisplayProvider(account: ProviderAccount): P
       account.categoryData?.servicesOffered && account.categoryData.servicesOffered.length > 0
         ? account.categoryData.servicesOffered
         : ['Signature Event Services'],
-    tags: [account.category || 'Service', 'Verified Partner'],
+    tags: [
+      account.category || 'Service',
+      ...(getPublicProviderVerification(account.id, account.email).isVerified ? ['Verified Partner'] : []),
+    ],
     images: imagesList,
     priceRange: rawStarting > 0 ? `₹${rawStarting.toLocaleString('en-IN')}+` : 'Contact for pricing',
     available: true,

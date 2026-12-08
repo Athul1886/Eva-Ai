@@ -1,11 +1,19 @@
 import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import Icon from '../components/common/Icon';
 import { adminApi, AdminDashboardStats, ApiError } from '../api/api';
 import { getAdminSession } from '../utils/adminAuth';
+import AdminVerificationTab from '../components/verification/AdminVerificationTab';
+import { getAllVerifications, VERIFICATION_EVENT_NAME } from '../utils/verificationStore';
 
 export const AdminDashboardPage: React.FC = () => {
   const session = getAdminSession();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialTab = searchParams.get('tab') === 'verification' ? 'verification' : 'overview';
+  const [activeTab, setActiveTab] = useState<'overview' | 'verification'>(initialTab);
+  const [pendingVerificationsCount, setPendingVerificationsCount] = useState<number>(
+    () => getAllVerifications().filter((v) => v.status === 'PENDING').length
+  );
   const [stats, setStats] = useState<AdminDashboardStats | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -45,6 +53,31 @@ export const AdminDashboardPage: React.FC = () => {
     fetchStats();
   }, []);
 
+  useEffect(() => {
+    const tabParam = searchParams.get('tab');
+    setActiveTab(tabParam === 'verification' ? 'verification' : 'overview');
+  }, [searchParams]);
+
+  useEffect(() => {
+    const syncVerifications = () => {
+      setPendingVerificationsCount(
+        getAllVerifications().filter((v) => v.status === 'PENDING').length
+      );
+    };
+    window.addEventListener(VERIFICATION_EVENT_NAME, syncVerifications);
+    return () => window.removeEventListener(VERIFICATION_EVENT_NAME, syncVerifications);
+  }, []);
+
+  const handleTabChange = (tab: 'overview' | 'verification') => {
+    setActiveTab(tab);
+    if (tab === 'verification') {
+      setSearchParams({ tab: 'verification' });
+    } else {
+      searchParams.delete('tab');
+      setSearchParams(searchParams);
+    }
+  };
+
   const adminName = session?.fullName || session?.email?.split('@')[0] || 'Administrator';
 
   return (
@@ -78,6 +111,51 @@ export const AdminDashboardPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Section Navigation Tabs */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+        <button
+          type="button"
+          onClick={() => handleTabChange('overview')}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-body-sm font-semibold transition-all shrink-0 ${
+            activeTab === 'overview'
+              ? 'bg-primary text-on-primary font-bold shadow-[0_0_15px_rgba(242,202,80,0.25)]'
+              : 'bg-surface-container hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface border border-surface-container-highest/60'
+          }`}
+        >
+          <Icon name="dashboard" className="text-[18px]" />
+          <span>Platform Overview</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleTabChange('verification')}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-body-sm font-semibold transition-all shrink-0 ${
+            activeTab === 'verification'
+              ? 'bg-primary text-on-primary font-bold shadow-[0_0_15px_rgba(242,202,80,0.25)]'
+              : 'bg-surface-container hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface border border-surface-container-highest/60'
+          }`}
+        >
+          <Icon name="verified_user" className="text-[18px]" />
+          <span>Provider Verification</span>
+          {pendingVerificationsCount > 0 && (
+            <span
+              className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                activeTab === 'verification'
+                  ? 'bg-on-primary/20 text-on-primary'
+                  : 'bg-amber-500/20 text-amber-300'
+              }`}
+            >
+              {pendingVerificationsCount}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {activeTab === 'verification' ? (
+        <AdminVerificationTab />
+      ) : (
+        <>
 
       {/* Error state */}
       {error && (
@@ -245,9 +323,17 @@ export const AdminDashboardPage: React.FC = () => {
               </div>
 
               <div className="pt-6 flex flex-wrap gap-3">
+                <button
+                  type="button"
+                  onClick={() => handleTabChange('verification')}
+                  className="px-5 py-2.5 rounded-xl bg-primary hover:bg-tertiary text-on-primary font-bold text-body-sm transition-all shadow-[0_0_15px_rgba(242,202,80,0.2)] flex items-center gap-2"
+                >
+                  <span>Provider Verification ({pendingVerificationsCount})</span>
+                  <Icon name="verified_user" className="text-[16px]" />
+                </button>
                 <Link
                   to="/admin/providers?status=pending"
-                  className="px-5 py-2.5 rounded-xl bg-primary hover:bg-tertiary text-on-primary font-bold text-body-sm transition-all shadow-[0_0_15px_rgba(242,202,80,0.2)] flex items-center gap-2"
+                  className="px-5 py-2.5 rounded-xl bg-surface-container hover:bg-surface-bright text-on-surface font-semibold text-body-sm border border-surface-container-highest transition-all flex items-center gap-2"
                 >
                   <span>Review Pending ({stats.pendingProviders})</span>
                   <Icon name="arrow_forward" className="text-[16px]" />
@@ -298,6 +384,8 @@ export const AdminDashboardPage: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

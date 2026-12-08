@@ -5,6 +5,7 @@ import { Booking, BookingStatus, normalizeBackendBooking, normalizeBackendBookin
 import { ProviderSession } from '../types/provider';
 import { getProviderBookings } from '../utils/providerAuth';
 import { bookingsApi, ApiError } from '../api/api';
+import ProviderVerificationCard from '../components/verification/ProviderVerificationCard';
 
 export const ProviderDashboardPage: React.FC = () => {
   const { session } = useOutletContext<{ session: ProviderSession }>();
@@ -321,6 +322,12 @@ export const ProviderDashboardPage: React.FC = () => {
           </Link>
         </div>
       </div>
+
+      {/* VERIFICATION STATUS CARD */}
+      <ProviderVerificationCard
+        session={session}
+        onSuccessToast={(msg) => showToast(msg, 'success')}
+      />
 
       {/* OVERVIEW METRIC CARDS */}
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4">

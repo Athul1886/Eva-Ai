@@ -16,6 +16,14 @@ import {
   setStoredRefreshToken,
   ApiError,
 } from '../api/api';
+import { VerificationDocument, VerificationType } from '../types/verification';
+import {
+  getDocumentTypeLabel,
+  submitProviderVerification,
+  validateGSTIN,
+} from '../utils/verificationStore';
+import VerificationFormFields from '../components/verification/VerificationFormFields';
+import { VerificationStatusBadge } from '../components/verification/VerificationStatusBadge';
 
 const CATEGORIES: { id: ProviderCategoryType; label: string; icon: string; subtitle: string }[] = [
   { id: 'Photographer', label: 'Photographer', icon: 'photo_camera', subtitle: 'Cinematography & Heirloom Albums' },
@@ -36,7 +44,7 @@ const PRESET_AVATARS = [
 
 export const ProviderSignupPage: React.FC = () => {
   const navigate = useNavigate();
-  const [currentStep, setCurrentStep] = useState<1 | 2 | 3 | 4>(1);
+  const [currentStep, setCurrentStep] = useState<1 | 2 | 3 | 4 | 5>(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
 
@@ -88,7 +96,12 @@ export const ProviderSignupPage: React.FC = () => {
     ],
   });
 
-  // Step 4: Account Setup
+  // Step 4: Provider Verification (Frontend Only)
+  const [verificationType, setVerificationType] = useState<VerificationType | ''>('');
+  const [gstin, setGstin] = useState<string>('');
+  const [verificationDocs, setVerificationDocs] = useState<VerificationDocument[]>([]);
+
+  // Step 5: Account Setup
   const [accountData, setAccountData] = useState({
     email: '',
     password: '',
@@ -156,8 +169,28 @@ export const ProviderSignupPage: React.FC = () => {
     return Object.keys(errs).length === 0;
   };
 
-  // Step 4 Validation
+  // Step 4 Validation: Provider Verification
   const validateStep4 = () => {
+    const errs: Record<string, string> = {};
+    if (!verificationType) {
+      errs.verificationType = 'Please select how you operate your business.';
+    } else if (verificationType === 'GST_REGISTERED') {
+      const check = validateGSTIN(gstin);
+      if (!check.valid) {
+        errs.gstin = check.error || 'Please enter a valid 15-character GSTIN.';
+      }
+    } else if (verificationType === 'FREELANCER') {
+      if (verificationDocs.length === 0) {
+        errs.documents =
+          'Please attach at least one supporting verification document (e.g., Portfolio / Work Samples).';
+      }
+    }
+    setErrors(errs);
+    return Object.keys(errs).length === 0;
+  };
+
+  // Step 5 Validation: Account Setup
+  const validateStep5 = () => {
     const errs: Record<string, string> = {};
     const emailToUse = accountData.email.trim() || basicInfo.email.trim();
     if (!emailToUse) {
@@ -206,12 +239,17 @@ export const ProviderSignupPage: React.FC = () => {
         setCurrentStep(4);
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
+    } else if (currentStep === 4) {
+      if (validateStep4()) {
+        setCurrentStep(5);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
     }
   };
 
   const handleFinalSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!validateStep4()) return;
+    if (!validateStep5()) return;
 
     setIsSubmitting(true);
     setErrors((prev) => {
@@ -274,10 +312,10 @@ export const ProviderSignupPage: React.FC = () => {
         res?.data?.user && typeof res.data.user === 'object'
           ? res.data.user
           : res?.user && typeof res.user === 'object'
-          ? res.user
-          : (res?.data && typeof res.data === 'object' && ('id' in res.data || 'email' in res.data))
-          ? res.data
-          : null;
+            ? res.user
+            : (res?.data && typeof res.data === 'object' && ('id' in res.data || 'email' in res.data))
+              ? res.data
+              : null;
 
       const backendUserId =
         backendUser?.id || backendUser?._id || backendUser?.userId || backendUser?.providerId || res?.data?.provider?.id;
@@ -333,6 +371,20 @@ export const ProviderSignupPage: React.FC = () => {
         role: 'provider',
       };
       setProviderSession(session);
+
+      // 6. Record frontend-only verification submission in isolated in-memory store
+      if (verificationType) {
+        submitProviderVerification({
+          providerId: finalProviderId,
+          providerName: newProvider.fullName,
+          businessName: newProvider.businessName,
+          category: newProvider.category,
+          email: newProvider.email,
+          verificationType,
+          gstin: verificationType === 'GST_REGISTERED' ? gstin : undefined,
+          documents: verificationType === 'FREELANCER' ? verificationDocs : [],
+        });
+      }
 
       setIsSubmitting(false);
       setIsSuccess(true);
@@ -418,34 +470,33 @@ export const ProviderSignupPage: React.FC = () => {
                 <div className="absolute left-0 top-1/2 -translate-y-1/2 h-0.5 w-full bg-surface-container -z-0" />
                 <div
                   className="absolute left-0 top-1/2 -translate-y-1/2 h-0.5 bg-gradient-to-r from-secondary to-primary transition-all duration-500 -z-0"
-                  style={{ width: `${((currentStep - 1) / 3) * 100}%` }}
+                  style={{ width: `${((currentStep - 1) / 4) * 100}%` }}
                 />
 
                 {[
                   { step: 1, label: 'Basic Info' },
                   { step: 2, label: 'Category' },
                   { step: 3, label: 'Specialization' },
-                  { step: 4, label: 'Account' },
+                  { step: 4, label: 'Verification' },
+                  { step: 5, label: 'Account' },
                 ].map((s) => {
                   const isDone = currentStep > s.step;
                   const isCurrent = currentStep === s.step;
                   return (
                     <div key={s.step} className="flex flex-col items-center relative z-10">
                       <div
-                        className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-xs transition-all duration-300 ${
-                          isDone
+                        className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-xs transition-all duration-300 ${isDone
                             ? 'bg-secondary text-on-secondary-fixed shadow-[0_0_12px_rgba(255,178,190,0.4)]'
                             : isCurrent
-                            ? 'bg-surface-container-highest border-2 border-secondary text-secondary shadow-[0_0_15px_rgba(255,178,190,0.3)] scale-110'
-                            : 'bg-surface-container border border-surface-container-highest text-outline'
-                        }`}
+                              ? 'bg-surface-container-highest border-2 border-secondary text-secondary shadow-[0_0_15px_rgba(255,178,190,0.3)] scale-110'
+                              : 'bg-surface-container border border-surface-container-highest text-outline'
+                          }`}
                       >
                         {isDone ? <Icon name="check" className="text-[16px]" /> : s.step}
                       </div>
                       <span
-                        className={`text-[11px] font-medium mt-1.5 hidden sm:block ${
-                          isCurrent ? 'text-secondary font-bold' : isDone ? 'text-on-surface' : 'text-outline'
-                        }`}
+                        className={`text-[11px] font-medium mt-1.5 hidden sm:block ${isCurrent ? 'text-secondary font-bold' : isDone ? 'text-on-surface' : 'text-outline'
+                          }`}
                       >
                         {s.label}
                       </span>
@@ -639,7 +690,7 @@ export const ProviderSignupPage: React.FC = () => {
                     </div>
 
                     {/* Profile Avatar Selection */}
-                    <div>
+                    {/* <div>
                       <label className="block text-xs font-semibold text-outline uppercase tracking-wider mb-2">
                         Select Profile Avatar Image
                       </label>
@@ -659,7 +710,7 @@ export const ProviderSignupPage: React.FC = () => {
                           </button>
                         ))}
                       </div>
-                    </div>
+                    </div> */}
 
                     {/* Next Button */}
                     <div className="pt-4">
@@ -699,16 +750,14 @@ export const ProviderSignupPage: React.FC = () => {
                               setSelectedCategory(cat.id);
                               if (errors.category) setErrors({});
                             }}
-                            className={`p-4 rounded-2xl border text-left transition-all flex items-start gap-3.5 ${
-                              isSelected
+                            className={`p-4 rounded-2xl border text-left transition-all flex items-start gap-3.5 ${isSelected
                                 ? 'bg-secondary/15 border-secondary text-on-surface shadow-[0_0_18px_rgba(255,178,190,0.2)]'
                                 : 'bg-surface-container border-surface-container-highest/60 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high'
-                            }`}
+                              }`}
                           >
                             <div
-                              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                                isSelected ? 'bg-secondary text-on-secondary-fixed' : 'bg-surface-container-high text-outline'
-                              }`}
+                              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${isSelected ? 'bg-secondary text-on-secondary-fixed' : 'bg-surface-container-high text-outline'
+                                }`}
                             >
                               <Icon name={cat.icon} className="text-[22px]" />
                             </div>
@@ -786,11 +835,10 @@ export const ProviderSignupPage: React.FC = () => {
                                   key={style}
                                   type="button"
                                   onClick={() => toggleArrayItem('photographyStyles', style)}
-                                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border ${
-                                    active
+                                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border ${active
                                       ? 'bg-secondary/20 text-secondary border-secondary'
                                       : 'bg-surface-container text-on-surface-variant border-surface-container-highest/60 hover:text-on-surface'
-                                  }`}
+                                    }`}
                                 >
                                   {active ? '✓ ' : '+ '}
                                   {style}
@@ -835,11 +883,10 @@ export const ProviderSignupPage: React.FC = () => {
                                   key={type}
                                   type="button"
                                   onClick={() => toggleArrayItem('eventTypesHandled', type)}
-                                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border ${
-                                    active
+                                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border ${active
                                       ? 'bg-secondary/20 text-secondary border-secondary'
                                       : 'bg-surface-container text-on-surface-variant border-surface-container-highest/60 hover:text-on-surface'
-                                  }`}
+                                    }`}
                                 >
                                   {active ? '✓ ' : '+ '}
                                   {type}
@@ -885,11 +932,10 @@ export const ProviderSignupPage: React.FC = () => {
                                   key={mk}
                                   type="button"
                                   onClick={() => toggleArrayItem('makeupTypes', mk)}
-                                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border ${
-                                    active
+                                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border ${active
                                       ? 'bg-secondary/20 text-secondary border-secondary'
                                       : 'bg-surface-container text-on-surface-variant border-surface-container-highest/60 hover:text-on-surface'
-                                  }`}
+                                    }`}
                                 >
                                   {active ? '✓ ' : '+ '}
                                   {mk}
@@ -948,11 +994,10 @@ export const ProviderSignupPage: React.FC = () => {
                                 key={item.key}
                                 type="button"
                                 onClick={() => setCatData({ ...catData, [item.key]: !catData[item.key] })}
-                                className={`p-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between transition-colors ${
-                                  catData[item.key]
+                                className={`p-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between transition-colors ${catData[item.key]
                                     ? 'bg-secondary/20 text-secondary border-secondary'
                                     : 'bg-surface-container text-on-surface-variant border-surface-container-highest/60'
-                                }`}
+                                  }`}
                               >
                                 <span>{item.label}</span>
                                 <Icon name={catData[item.key] ? 'check_box' : 'check_box_outline_blank'} className="text-[16px]" />
@@ -983,11 +1028,10 @@ export const ProviderSignupPage: React.FC = () => {
                                   key={cuisine}
                                   type="button"
                                   onClick={() => toggleArrayItem('cuisineTypes', cuisine)}
-                                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border ${
-                                    active
+                                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border ${active
                                       ? 'bg-secondary/20 text-secondary border-secondary'
                                       : 'bg-surface-container text-on-surface-variant border-surface-container-highest/60 hover:text-on-surface'
-                                  }`}
+                                    }`}
                                 >
                                   {active ? '✓ ' : '+ '}
                                   {cuisine}
@@ -1059,11 +1103,10 @@ export const ProviderSignupPage: React.FC = () => {
                                   key={theme}
                                   type="button"
                                   onClick={() => toggleArrayItem('decorStyles', theme)}
-                                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border ${
-                                    active
+                                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border ${active
                                       ? 'bg-secondary/20 text-secondary border-secondary'
                                       : 'bg-surface-container text-on-surface-variant border-surface-container-highest/60 hover:text-on-surface'
-                                  }`}
+                                    }`}
                                 >
                                   {active ? '✓ ' : '+ '}
                                   {theme}
@@ -1095,11 +1138,10 @@ export const ProviderSignupPage: React.FC = () => {
                                   key={ent}
                                   type="button"
                                   onClick={() => toggleArrayItem('entertainmentTypes', ent)}
-                                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border ${
-                                    active
+                                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border ${active
                                       ? 'bg-secondary/20 text-secondary border-secondary'
                                       : 'bg-surface-container text-on-surface-variant border-surface-container-highest/60 hover:text-on-surface'
-                                  }`}
+                                    }`}
                                 >
                                   {active ? '✓ ' : '+ '}
                                   {ent}
@@ -1161,6 +1203,60 @@ export const ProviderSignupPage: React.FC = () => {
                         onClick={handleNext}
                         className="w-2/3 py-3.5 rounded-xl bg-secondary hover:bg-secondary-fixed-dim text-on-secondary-fixed text-sm font-bold transition-all shadow-[0_0_20px_rgba(255,178,190,0.25)] flex items-center justify-center gap-2"
                       >
+                        <span>Continue to Business Verification</span>
+                        <Icon name="arrow_forward" className="text-[18px]" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* STEP 4: Business & Identity Verification (Frontend Only) */}
+                {currentStep === 4 && (
+                  <div className="space-y-6 animate-in fade-in duration-200">
+                    <div className="border-b border-surface-container pb-3 mb-4">
+                      <h2 className="text-base font-bold text-on-surface flex items-center gap-2">
+                        <Icon name="verified_user" className="text-secondary text-[20px]" />
+                        <span>Step 4: Provider Verification</span>
+                      </h2>
+                      <p className="text-xs text-on-surface-variant mt-0.5">
+                        Provide GST details or supporting freelancer documents for admin review.
+                      </p>
+                    </div>
+
+                    <VerificationFormFields
+                      verificationType={verificationType}
+                      onVerificationTypeChange={(type) => {
+                        setVerificationType(type);
+                        setErrors({});
+                      }}
+                      gstin={gstin}
+                      onGstinChange={setGstin}
+                      documents={verificationDocs}
+                      onDocumentsChange={setVerificationDocs}
+                      errors={errors}
+                      onClearError={(key) =>
+                        setErrors((prev) => {
+                          const copy = { ...prev };
+                          delete copy[key];
+                          return copy;
+                        })
+                      }
+                    />
+
+                    <div className="flex items-center gap-3 pt-4">
+                      <button
+                        type="button"
+                        onClick={() => setCurrentStep(3)}
+                        className="w-1/3 py-3.5 rounded-xl bg-surface-container hover:bg-surface-container-high text-on-surface text-sm font-semibold border border-surface-container-highest/60 flex items-center justify-center gap-1.5"
+                      >
+                        <Icon name="arrow_back" className="text-[16px]" />
+                        <span>Back</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleNext}
+                        className="w-2/3 py-3.5 rounded-xl bg-secondary hover:bg-secondary-fixed-dim text-on-secondary-fixed text-sm font-bold transition-all shadow-[0_0_20px_rgba(255,178,190,0.25)] flex items-center justify-center gap-2"
+                      >
                         <span>Continue to Account Setup</span>
                         <Icon name="arrow_forward" className="text-[18px]" />
                       </button>
@@ -1168,18 +1264,91 @@ export const ProviderSignupPage: React.FC = () => {
                   </div>
                 )}
 
-                {/* STEP 4: Account Setup */}
-                {currentStep === 4 && (
+                {/* STEP 5: Account Setup */}
+                {currentStep === 5 && (
                   <form onSubmit={handleFinalSubmit} className="space-y-5 animate-in fade-in duration-200">
                     <div className="border-b border-surface-container pb-3 mb-4">
                       <h2 className="text-base font-bold text-on-surface flex items-center gap-2">
                         <Icon name="lock" className="text-secondary text-[20px]" />
-                        <span>Step 4: Secure Atelier Credentials</span>
+                        <span>Step 5: Secure Atelier Credentials</span>
                       </h2>
                       <p className="text-xs text-on-surface-variant mt-0.5">
-                        Set up your provider login credentials to access your booking management portal.
+                        Review your verification summary and set up your provider login credentials.
                       </p>
                     </div>
+
+                    {/* Verification Summary Box */}
+                    {verificationType && (
+                      <div className="p-4 rounded-2xl bg-surface-container-low border border-surface-container-highest/70 space-y-3 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold uppercase tracking-wider text-outline text-[11px] flex items-center gap-1.5">
+                            <Icon name="verified_user" className="text-primary text-[15px]" />
+                            <span>Verification Summary</span>
+                          </span>
+                          <VerificationStatusBadge status="PENDING" />
+                        </div>
+
+                        {verificationType === 'GST_REGISTERED' ? (
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                            <div>
+                              <span className="text-[10px] uppercase text-outline font-semibold block">
+                                Verification Type
+                              </span>
+                              <span className="font-semibold text-on-surface">GST Registered</span>
+                            </div>
+                            <div>
+                              <span className="text-[10px] uppercase text-outline font-semibold block">
+                                GSTIN
+                              </span>
+                              <span className="font-mono font-bold text-primary">{gstin}</span>
+                            </div>
+                            <div>
+                              <span className="text-[10px] uppercase text-outline font-semibold block">
+                                Verification Status
+                              </span>
+                              <span className="font-semibold text-amber-300">Pending Review</span>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="space-y-2.5 pt-1">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <div>
+                                <span className="text-[10px] uppercase text-outline font-semibold block">
+                                  Verification Type
+                                </span>
+                                <span className="font-semibold text-on-surface">
+                                  Freelancer / Individual
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-[10px] uppercase text-outline font-semibold block">
+                                  Submission Status
+                                </span>
+                                <span className="font-semibold text-amber-300">Pending Review</span>
+                              </div>
+                            </div>
+                            <div>
+                              <span className="text-[10px] uppercase text-outline font-semibold block mb-1">
+                                Submitted Documents ({verificationDocs.length})
+                              </span>
+                              <div className="flex flex-wrap gap-1.5">
+                                {verificationDocs.map((doc) => (
+                                  <span
+                                    key={doc.id}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-container border border-surface-container-highest/60 text-[11px] text-on-surface"
+                                  >
+                                    <span className="font-semibold text-secondary">
+                                      {getDocumentTypeLabel(doc.documentType)}:
+                                    </span>
+                                    <span className="truncate max-w-[150px]">{doc.fileName}</span>
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {/* Submit Error Banner */}
                     {errors.submit && (
@@ -1272,7 +1441,7 @@ export const ProviderSignupPage: React.FC = () => {
                     <div className="flex items-center gap-3 pt-4">
                       <button
                         type="button"
-                        onClick={() => setCurrentStep(3)}
+                        onClick={() => setCurrentStep(4)}
                         disabled={isSubmitting}
                         className="w-1/3 py-4 rounded-xl bg-surface-container hover:bg-surface-container-high text-on-surface text-sm font-semibold border border-surface-container-highest/60 flex items-center justify-center gap-1.5"
                       >

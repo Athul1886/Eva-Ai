@@ -47,3 +47,4 @@ export interface ModalState {
 }
 
 export * from './booking';
+export * from './verification';
