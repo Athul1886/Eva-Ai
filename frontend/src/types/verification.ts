@@ -15,13 +15,18 @@ export type VerificationDocumentType =
 
 export interface VerificationDocument {
   id: string;
+  providerId?: string;
   documentType: VerificationDocumentType;
+  canonicalDocumentType?: string;
   fileName: string;
   fileType: string;
   fileSize: number;
   description: string;
-  previewUrl?: string; // Temporary in-memory UI preview URL only
+  previewUrl?: string; // Temporary local object URL or backend signed URL
+  signedUrl?: string;
   uploadedAt?: string;
+  isActive?: boolean;
+  file?: File; // Local File handle prior to FormData upload
 }
 
 export interface GSTReviewDetails {
@@ -34,14 +39,27 @@ export interface GSTReviewDetails {
   registeredAddress: string;
 }
 
-export interface ProviderVerification {
+export interface VerificationAuditLog {
   id: string;
+  adminId?: string | null;
+  action: string;
+  previousStatus?: VerificationStatus;
+  newStatus?: VerificationStatus;
+  reviewNotes?: string | null;
+  rejectionReason?: string | null;
+  resubmissionInstructions?: string | null;
+  metadata?: Record<string, any>;
+  createdAt: string;
+}
+
+export interface ProviderVerification {
+  id: string | null;
   providerId: string;
   providerName?: string;
   businessName?: string;
   category?: string;
   email?: string;
-  verificationType: VerificationType;
+  verificationType?: VerificationType | null;
   status: VerificationStatus;
   gstin?: string;
   gstReviewDetails?: GSTReviewDetails;
@@ -51,6 +69,10 @@ export interface ProviderVerification {
   reviewedBy?: string;
   adminRemarks?: string;
   rejectionReason?: string;
+  resubmissionInstructions?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  auditLogs?: VerificationAuditLog[];
 }
 
 /**
@@ -58,7 +80,7 @@ export interface ProviderVerification {
  * Deliberately excludes GSTIN, Aadhaar/PAN numbers, uploaded document files, and admin remarks.
  */
 export interface PublicProviderVerification {
-  verificationType?: VerificationType;
+  verificationType?: VerificationType | null;
   status: VerificationStatus;
   isVerified: boolean;
 }

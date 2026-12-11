@@ -7,6 +7,7 @@ import { Booking, BookingStatus } from '../types/booking';
 import { EventPlanData } from '../types/event';
 import { ProviderAccount, ProviderCategoryType } from '../types/provider';
 import { Provider } from '../types/service';
+import { GSTReviewDetails, ProviderVerification, PublicProviderVerification, VerificationStatus } from '../types/verification';
 
 // ---------------------------------------------------------------------------
 // 1. API Base URL configuration
@@ -507,9 +508,18 @@ export const API_ENDPOINTS = {
   // Providers
   PROVIDERS: '/providers',
   PROVIDER_BY_ID: (id: string) => `/providers/${id}`,
+  PROVIDER_PUBLIC_VERIFICATION_STATUS: (id: string) => `/providers/${id}/verification-status`,
   PROVIDER_CATEGORIES: '/providers/categories',
   PROVIDER_UNAVAILABLE_DATES: (id: string) => `/providers/${id}/unavailable-dates`,
   PROVIDER_PROFILE: '/providers/profile',
+  PROVIDER_VERIFICATION: '/providers/verification',
+  PROVIDER_VERIFICATION_SUBMIT: '/providers/verification/submit',
+  PROVIDER_VERIFICATION_RESUBMIT: '/providers/verification/resubmit',
+  PROVIDER_VERIFICATION_DOCUMENTS: '/providers/verification/documents',
+  PROVIDER_VERIFICATION_DOCUMENT_BY_ID: (docId: string) =>
+    `/providers/verification/documents/${docId}`,
+  PROVIDER_VERIFICATION_DOCUMENT_URL: (docId: string) =>
+    `/providers/verification/documents/${docId}/url`,
   PROVIDER_AVAILABILITY_SYNC: '/providers/availability/sync',
   PROVIDER_AVAILABILITY: '/providers/availability',
   PROVIDER_AVAILABILITY_BY_ID: (id: string) => `/providers/availability/${id}`,
@@ -541,8 +551,17 @@ export const API_ENDPOINTS = {
   // Admin
   ADMIN_DASHBOARD_STATS: '/admin/dashboard/stats',
   ADMIN_USERS: '/admin/users',
+  ADMIN_PROVIDERS: '/admin/providers',
+  ADMIN_PROVIDER_BY_ID: (id: string) => `/admin/providers/${id}`,
   ADMIN_PROVIDERS_PENDING: '/admin/providers/pending',
   ADMIN_PROVIDER_STATUS: (id: string) => `/admin/providers/${id}/status`,
+  ADMIN_VERIFICATIONS: '/admin/verifications',
+  ADMIN_VERIFICATION_BY_PROVIDER: (providerId: string) =>
+    `/admin/verifications/${providerId}`,
+  ADMIN_VERIFICATION_REVIEW: (providerId: string) =>
+    `/admin/verifications/${providerId}/review`,
+  ADMIN_VERIFICATION_DOCUMENT_URL: (providerId: string, docId: string) =>
+    `/admin/verifications/${providerId}/documents/${docId}/url`,
 
   // AI Recommendations & Chatbot
   RECOMMENDATIONS: '/recommendations',
@@ -727,6 +746,64 @@ export const providersApi = {
 
   deletePortfolio: <T = any>(id: string) =>
     apiRequest<T>(API_ENDPOINTS.PROVIDER_PORTFOLIO_BY_ID(id), { method: 'DELETE' }),
+
+  getVerification: <T = { verification: ProviderVerification }>() =>
+    apiRequest<T>(API_ENDPOINTS.PROVIDER_VERIFICATION, { method: 'GET' }),
+
+  submitVerification: <T = { verification: ProviderVerification }>(
+    data: FormData | { verificationType: 'GST_REGISTERED' | 'FREELANCER'; gstin?: string },
+    tokenOverride?: string | null
+  ) =>
+    apiRequest<T>(API_ENDPOINTS.PROVIDER_VERIFICATION_SUBMIT, {
+      method: 'POST',
+      body: data,
+      ...(tokenOverride ? { token: tokenOverride } : {}),
+    }),
+
+  resubmitVerification: <T = { verification: ProviderVerification }>(
+    data:
+      | FormData
+      | {
+          verificationType: 'GST_REGISTERED' | 'FREELANCER';
+          gstin?: string;
+          replaceDocumentIds?: string[];
+        }
+  ) =>
+    apiRequest<T>(API_ENDPOINTS.PROVIDER_VERIFICATION_RESUBMIT, {
+      method: 'POST',
+      body: data,
+    }),
+
+  uploadVerificationDocuments: <T = { documents: any[] }>(formData: FormData) =>
+    apiRequest<T>(API_ENDPOINTS.PROVIDER_VERIFICATION_DOCUMENTS, {
+      method: 'POST',
+      body: formData,
+    }),
+
+  replaceVerificationDocument: <T = { document: any }>(docId: string, formData: FormData) =>
+    apiRequest<T>(API_ENDPOINTS.PROVIDER_VERIFICATION_DOCUMENT_BY_ID(docId), {
+      method: 'PUT',
+      body: formData,
+    }),
+
+  deleteVerificationDocument: <T = any>(docId: string) =>
+    apiRequest<T>(API_ENDPOINTS.PROVIDER_VERIFICATION_DOCUMENT_BY_ID(docId), {
+      method: 'DELETE',
+    }),
+
+  getVerificationDocumentUrl: <
+    T = { documentId: string; fileName: string; mimeType: string; signedUrl: string; expiresIn: number },
+  >(
+    docId: string
+  ) =>
+    apiRequest<T>(API_ENDPOINTS.PROVIDER_VERIFICATION_DOCUMENT_URL(docId), {
+      method: 'GET',
+    }),
+
+  getPublicVerificationStatus: <T = { verification: PublicProviderVerification }>(providerId: string) =>
+    apiRequest<T>(API_ENDPOINTS.PROVIDER_PUBLIC_VERIFICATION_STATUS(providerId), {
+      method: 'GET',
+    }),
 };
 
 /**
@@ -847,6 +924,9 @@ export const adminApi = {
   getPendingProviders: <T = any>() =>
     apiRequest<T>(API_ENDPOINTS.ADMIN_PROVIDERS_PENDING, { method: 'GET' }),
 
+  getProviderById: <T = any>(id: string) =>
+    apiRequest<T>(API_ENDPOINTS.ADMIN_PROVIDER_BY_ID(id), { method: 'GET' }),
+
   updateProviderStatus: <T = any>(
     providerId: string,
     status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'SUSPENDED' | string
@@ -854,6 +934,49 @@ export const adminApi = {
     apiRequest<T>(API_ENDPOINTS.ADMIN_PROVIDER_STATUS(providerId), {
       method: 'PATCH',
       body: { status },
+    }),
+
+  getVerifications: <T = any>(params?: {
+    status?: string;
+    type?: string;
+    search?: string;
+    page?: number;
+    limit?: number;
+  }) => apiRequest<T>(API_ENDPOINTS.ADMIN_VERIFICATIONS, { method: 'GET', params }),
+
+  getVerificationByProviderId: <T = { verification: ProviderVerification }>(providerId: string) =>
+    apiRequest<T>(API_ENDPOINTS.ADMIN_VERIFICATION_BY_PROVIDER(providerId), { method: 'GET' }),
+
+  reviewVerification: <T = { verification: ProviderVerification }>(
+    providerId: string,
+    payload: {
+      status: Extract<VerificationStatus, 'VERIFIED' | 'REJECTED' | 'RESUBMISSION_REQUIRED'>;
+      rejectionReason?: string;
+      resubmissionInstructions?: string;
+      adminRemarks?: string;
+      gstReviewDetails?: GSTReviewDetails;
+    }
+  ) =>
+    apiRequest<T>(API_ENDPOINTS.ADMIN_VERIFICATION_REVIEW(providerId), {
+      method: 'PATCH',
+      body: payload,
+    }),
+
+  getVerificationDocumentUrl: <
+    T = {
+      documentId: string;
+      providerId: string;
+      fileName: string;
+      mimeType: string;
+      signedUrl: string;
+      expiresIn: number;
+    },
+  >(
+    providerId: string,
+    docId: string
+  ) =>
+    apiRequest<T>(API_ENDPOINTS.ADMIN_VERIFICATION_DOCUMENT_URL(providerId, docId), {
+      method: 'GET',
     }),
 };
 

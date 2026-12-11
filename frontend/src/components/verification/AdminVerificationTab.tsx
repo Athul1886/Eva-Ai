@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import Icon from '../common/Icon';
+import { adminApi, ApiError } from '../../api/api';
 import { ProviderVerification } from '../../types/verification';
 import {
-  getAllVerifications,
+  normalizeBackendVerification,
   VERIFICATION_EVENT_NAME,
 } from '../../utils/verificationStore';
 import {
@@ -31,58 +32,98 @@ const FILTER_OPTIONS: { key: VerificationFilterType; label: string }[] = [
 ];
 
 export const AdminVerificationTab: React.FC = () => {
-  const [records, setRecords] = useState<ProviderVerification[]>(() => getAllVerifications());
+  const [records, setRecords] = useState<ProviderVerification[]>([]);
+  const [counts, setCounts] = useState<Record<string, number>>({
+    ALL: 0,
+    GST_REGISTERED: 0,
+    FREELANCER: 0,
+    PENDING: 0,
+    VERIFIED: 0,
+    REJECTED: 0,
+    RESUBMISSION_REQUIRED: 0,
+  });
   const [activeFilter, setActiveFilter] = useState<VerificationFilterType>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const fetchVerifications = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const typeParam =
+        activeFilter === 'GST_REGISTERED' || activeFilter === 'FREELANCER'
+          ? activeFilter
+          : 'ALL';
+      const statusParam =
+        activeFilter === 'PENDING' ||
+        activeFilter === 'VERIFIED' ||
+        activeFilter === 'REJECTED' ||
+        activeFilter === 'RESUBMISSION_REQUIRED'
+          ? activeFilter
+          : 'ALL';
+
+      const res: any = await adminApi.getVerifications({
+        status: statusParam,
+        type: typeParam,
+        search: searchQuery.trim() || undefined,
+        page: 1,
+        limit: 100,
+      });
+
+      const rawList = Array.isArray(res?.verifications)
+        ? res.verifications
+        : Array.isArray(res?.data?.verifications)
+        ? res.data.verifications
+        : Array.isArray(res?.data)
+        ? res.data
+        : [];
+
+      const normalized = rawList
+        .map((item: any) => normalizeBackendVerification(item))
+        .filter((item: ProviderVerification | null): item is ProviderVerification => Boolean(item));
+
+      setRecords(normalized);
+
+      const serverCounts = res?.counts || res?.data?.counts;
+      if (serverCounts && typeof serverCounts === 'object') {
+        setCounts({
+          ALL: Number(serverCounts.ALL ?? normalized.length),
+          GST_REGISTERED: Number(serverCounts.GST_REGISTERED ?? 0),
+          FREELANCER: Number(serverCounts.FREELANCER ?? 0),
+          PENDING: Number(serverCounts.PENDING ?? 0),
+          VERIFIED: Number(serverCounts.VERIFIED ?? 0),
+          REJECTED: Number(serverCounts.REJECTED ?? 0),
+          RESUBMISSION_REQUIRED: Number(serverCounts.RESUBMISSION_REQUIRED ?? 0),
+        });
+      }
+    } catch (err: any) {
+      if (err instanceof ApiError) {
+        setError(err.message || 'Failed to load verification submissions from backend.');
+      } else {
+        setError('Network connectivity error. Could not reach admin verifications endpoint.');
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [activeFilter, searchQuery]);
 
   useEffect(() => {
-    const syncRecords = () => {
-      setRecords(getAllVerifications());
+    const timer = setTimeout(() => {
+      fetchVerifications();
+    }, searchQuery ? 250 : 0);
+    return () => clearTimeout(timer);
+  }, [fetchVerifications, searchQuery]);
+
+  useEffect(() => {
+    const handleSync = () => {
+      fetchVerifications();
     };
-    window.addEventListener(VERIFICATION_EVENT_NAME, syncRecords);
+    window.addEventListener(VERIFICATION_EVENT_NAME, handleSync);
     return () => {
-      window.removeEventListener(VERIFICATION_EVENT_NAME, syncRecords);
+      window.removeEventListener(VERIFICATION_EVENT_NAME, handleSync);
     };
-  }, []);
-
-  const counts = useMemo(() => {
-    return {
-      ALL: records.length,
-      GST_REGISTERED: records.filter((r) => r.verificationType === 'GST_REGISTERED').length,
-      FREELANCER: records.filter((r) => r.verificationType === 'FREELANCER').length,
-      PENDING: records.filter((r) => r.status === 'PENDING').length,
-      VERIFIED: records.filter((r) => r.status === 'VERIFIED').length,
-      REJECTED: records.filter((r) => r.status === 'REJECTED').length,
-      RESUBMISSION_REQUIRED: records.filter((r) => r.status === 'RESUBMISSION_REQUIRED').length,
-    };
-  }, [records]);
-
-  const filteredRecords = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return records.filter((item) => {
-      if (activeFilter === 'GST_REGISTERED' && item.verificationType !== 'GST_REGISTERED') {
-        return false;
-      }
-      if (activeFilter === 'FREELANCER' && item.verificationType !== 'FREELANCER') {
-        return false;
-      }
-      if (
-        (activeFilter === 'PENDING' ||
-          activeFilter === 'VERIFIED' ||
-          activeFilter === 'REJECTED' ||
-          activeFilter === 'RESUBMISSION_REQUIRED') &&
-        item.status !== activeFilter
-      ) {
-        return false;
-      }
-
-      if (!q) return true;
-      const matchesName = (item.providerName || '').toLowerCase().includes(q);
-      const matchesBusiness = (item.businessName || '').toLowerCase().includes(q);
-      const matchesGstin = (item.gstin || '').toLowerCase().includes(q);
-      return matchesName || matchesBusiness || matchesGstin;
-    });
-  }, [records, activeFilter, searchQuery]);
+  }, [fetchVerifications]);
 
   const formatDate = (iso?: string) => {
     if (!iso) return 'Not submitted';
@@ -107,9 +148,6 @@ export const AdminVerificationTab: React.FC = () => {
             <h2 className="font-title-lg text-lg sm:text-xl font-bold text-on-surface">
               Provider Verification
             </h2>
-            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-primary/15 text-primary border border-primary/30">
-              Frontend Demo State
-            </span>
           </div>
           <p className="text-xs sm:text-sm text-on-surface-variant">
             Review GST-registered businesses (via manual ClearTax check) and freelancer verification documents.
@@ -118,14 +156,24 @@ export const AdminVerificationTab: React.FC = () => {
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="px-3 py-1.5 rounded-xl bg-amber-500/15 text-amber-300 border border-amber-500/30 font-semibold">
-            {counts.PENDING} Pending
+            {counts.PENDING ?? 0} Pending
           </span>
           <span className="px-3 py-1.5 rounded-xl bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">
-            {counts.VERIFIED} Verified
+            {counts.VERIFIED ?? 0} Verified
           </span>
           <span className="px-3 py-1.5 rounded-xl bg-orange-500/15 text-orange-300 border border-orange-500/30 font-semibold">
-            {counts.RESUBMISSION_REQUIRED} Resubmission
+            {counts.RESUBMISSION_REQUIRED ?? 0} Resubmission
           </span>
+          <button
+            type="button"
+            onClick={fetchVerifications}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface-container hover:bg-surface-container-high text-on-surface font-semibold border border-surface-container-highest/80 disabled:opacity-50"
+            title="Refresh verifications from backend"
+          >
+            <Icon name="refresh" className={`text-[15px] ${loading ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </button>
         </div>
       </div>
 
@@ -153,7 +201,7 @@ export const AdminVerificationTab: React.FC = () => {
                       : 'bg-surface-container-highest text-on-surface-variant'
                   }`}
                 >
-                  {counts[opt.key]}
+                  {counts[opt.key] ?? 0}
                 </span>
               </button>
             );
@@ -183,8 +231,40 @@ export const AdminVerificationTab: React.FC = () => {
         </div>
       </div>
 
+      {/* Error State */}
+      {error && (
+        <div className="p-5 rounded-2xl bg-error/10 border border-error/30 text-error flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <Icon name="error" className="text-[22px] shrink-0 mt-0.5" />
+            <div>
+              <h3 className="font-title-md font-bold text-sm">Failed to load verification list</h3>
+              <p className="text-xs opacity-90 mt-0.5">{error}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={fetchVerifications}
+            className="px-4 py-2 rounded-xl bg-error text-on-error font-semibold text-xs hover:opacity-90 shrink-0"
+          >
+            Try Again
+          </button>
+        </div>
+      )}
+
+      {/* Loading State */}
+      {loading && (
+        <div className="space-y-3">
+          {[...Array(4)].map((_, i) => (
+            <div
+              key={i}
+              className="h-16 rounded-2xl bg-surface-container-high/40 border border-surface-container-highest/40 animate-pulse"
+            />
+          ))}
+        </div>
+      )}
+
       {/* Empty State */}
-      {filteredRecords.length === 0 ? (
+      {!loading && !error && records.length === 0 && (
         <div className="p-10 rounded-3xl bg-surface-container-high/40 border border-surface-container-highest/60 text-center space-y-3">
           <div className="w-14 h-14 rounded-2xl bg-surface-container text-primary mx-auto flex items-center justify-center">
             <Icon name="search_off" className="text-[28px]" />
@@ -208,13 +288,16 @@ export const AdminVerificationTab: React.FC = () => {
             </button>
           )}
         </div>
-      ) : (
+      )}
+
+      {/* Results */}
+      {!loading && !error && records.length > 0 && (
         <>
           {/* Mobile Cards */}
           <div className="space-y-3 lg:hidden">
-            {filteredRecords.map((item) => (
+            {records.map((item) => (
               <div
-                key={item.id}
+                key={item.id || item.providerId}
                 className="p-4 rounded-2xl bg-surface-container-high/60 border border-surface-container-highest/60 space-y-3"
               >
                 <div className="flex items-start justify-between gap-2">
@@ -275,8 +358,8 @@ export const AdminVerificationTab: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-surface-container/60 text-xs">
-                  {filteredRecords.map((item) => (
-                    <tr key={item.id} className="hover:bg-surface-container/40 transition-colors">
+                  {records.map((item) => (
+                    <tr key={item.id || item.providerId} className="hover:bg-surface-container/40 transition-colors">
                       <td className="py-4 px-5 font-semibold text-on-surface whitespace-nowrap">
                         {item.providerName || 'Not provided'}
                       </td>

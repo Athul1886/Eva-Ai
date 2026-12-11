@@ -1,3 +1,5 @@
+import { PublicProviderVerification } from './verification';
+
 export type ProviderCategoryType =
   | 'Photographer'
   | 'Event Manager'
@@ -67,6 +69,7 @@ export interface ProviderAccount {
   profileImage?: string;
   passwordHash?: string;
   approvalStatus?: string;
+  verification?: PublicProviderVerification;
   categoryData: CategorySpecificData;
   createdAt: string;
   updatedAt?: string;

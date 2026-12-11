@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import Icon from '../common/Icon';
+import { adminApi, ApiError } from '../../api/api';
 import {
   GSTReviewDetails,
   ProviderVerification,
@@ -8,11 +9,11 @@ import {
 } from '../../types/verification';
 import {
   CLEARTAX_GST_SEARCH_URL,
+  emitVerificationUpdate,
   EMPTY_GST_REVIEW_DETAILS,
   formatFileSize,
   getDocumentTypeLabel,
-  getVerificationByProviderId,
-  reviewProviderVerification,
+  normalizeBackendVerification,
   VERIFICATION_EVENT_NAME,
 } from '../../utils/verificationStore';
 import {
@@ -26,6 +27,7 @@ interface AdminVerificationReviewPanelProps {
   businessName: string;
   category: string;
   email: string;
+  initialVerification?: any;
 }
 
 type ReviewActionStatus = Extract<
@@ -37,35 +39,64 @@ export const AdminVerificationReviewPanel: React.FC<AdminVerificationReviewPanel
   providerId,
   providerName,
   businessName,
-  category,
-  email,
+  initialVerification,
 }) => {
   const [verification, setVerification] = useState<ProviderVerification | null>(() =>
-    getVerificationByProviderId(providerId, email)
+    initialVerification ? normalizeBackendVerification(initialVerification) : null
   );
-  const [gstDetails, setGstDetails] = useState<GSTReviewDetails>(
-    () => verification?.gstReviewDetails || { ...EMPTY_GST_REVIEW_DETAILS }
-  );
-  const [adminRemarks, setAdminRemarks] = useState<string>(verification?.adminRemarks || '');
-  const [reasonInput, setReasonInput] = useState<string>(verification?.rejectionReason || '');
+  const [loading, setLoading] = useState<boolean>(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const [gstDetails, setGstDetails] = useState<GSTReviewDetails>({ ...EMPTY_GST_REVIEW_DETAILS });
+  const [adminRemarks, setAdminRemarks] = useState<string>('');
+  const [reasonInput, setReasonInput] = useState<string>('');
   const [copiedGstin, setCopiedGstin] = useState(false);
   const [pendingReviewAction, setPendingReviewAction] = useState<ReviewActionStatus | null>(null);
+  const [submittingReview, setSubmittingReview] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [reviewSuccess, setReviewSuccess] = useState<string | null>(null);
   const [previewDoc, setPreviewDoc] = useState<VerificationDocument | null>(null);
+  const [loadingDocId, setLoadingDocId] = useState<string | null>(null);
+
+  const fetchVerificationDetails = useCallback(async () => {
+    if (!providerId) return;
+    setLoading(true);
+    setFetchError(null);
+    try {
+      const res: any = await adminApi.getVerificationByProviderId(providerId);
+      const normalized = normalizeBackendVerification(res);
+      setVerification(normalized);
+      if (normalized?.gstReviewDetails) {
+        setGstDetails(normalized.gstReviewDetails);
+      } else {
+        setGstDetails({ ...EMPTY_GST_REVIEW_DETAILS });
+      }
+      setAdminRemarks(normalized?.adminRemarks || '');
+      setReasonInput(normalized?.resubmissionInstructions || normalized?.rejectionReason || '');
+    } catch (err: any) {
+      if (err instanceof ApiError) {
+        setFetchError(err.message || 'Failed to load verification details from backend.');
+      } else {
+        setFetchError('Network error while loading verification details.');
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [providerId]);
 
   useEffect(() => {
-    const sync = () => {
-      const latest = getVerificationByProviderId(providerId, email);
-      setVerification(latest);
-      if (latest?.gstReviewDetails) {
-        setGstDetails(latest.gstReviewDetails);
+    fetchVerificationDetails();
+  }, [fetchVerificationDetails]);
+
+  useEffect(() => {
+    const handleSync = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (!detail?.providerId || detail.providerId === providerId) {
+        fetchVerificationDetails();
       }
     };
-    sync();
-    window.addEventListener(VERIFICATION_EVENT_NAME, sync);
-    return () => window.removeEventListener(VERIFICATION_EVENT_NAME, sync);
-  }, [providerId, email]);
+    window.addEventListener(VERIFICATION_EVENT_NAME, handleSync);
+    return () => window.removeEventListener(VERIFICATION_EVENT_NAME, handleSync);
+  }, [providerId, fetchVerificationDetails]);
 
   const handleCopyGstin = async () => {
     if (!verification?.gstin) return;
@@ -80,6 +111,50 @@ export const AdminVerificationReviewPanel: React.FC<AdminVerificationReviewPanel
 
   const handleOpenClearTax = () => {
     window.open(CLEARTAX_GST_SEARCH_URL, '_blank', 'noopener,noreferrer');
+  };
+
+  const resolveFreshDocumentUrl = async (doc: VerificationDocument): Promise<string | null> => {
+    if (!doc.id || !providerId) return doc.signedUrl || doc.previewUrl || null;
+    setLoadingDocId(doc.id);
+    try {
+      const res: any = await adminApi.getVerificationDocumentUrl(providerId, doc.id);
+      const freshUrl = res?.signedUrl || res?.data?.signedUrl || doc.signedUrl || doc.previewUrl || null;
+      if (freshUrl) {
+        setVerification((prev) =>
+          prev
+            ? {
+                ...prev,
+                documents: prev.documents.map((d) =>
+                  d.id === doc.id ? { ...d, signedUrl: freshUrl, previewUrl: freshUrl } : d
+                ),
+              }
+            : prev
+        );
+      }
+      return freshUrl;
+    } catch {
+      return doc.signedUrl || doc.previewUrl || null;
+    } finally {
+      setLoadingDocId(null);
+    }
+  };
+
+  const handlePreviewDocument = async (doc: VerificationDocument) => {
+    const url = await resolveFreshDocumentUrl(doc);
+    if (!url) {
+      setReviewError('Document preview URL is currently unavailable.');
+      return;
+    }
+    setPreviewDoc({ ...doc, previewUrl: url, signedUrl: url });
+  };
+
+  const handleDownloadDocument = async (doc: VerificationDocument) => {
+    const url = await resolveFreshDocumentUrl(doc);
+    if (!url) {
+      setReviewError('Document download URL is currently unavailable.');
+      return;
+    }
+    window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   const handleInitiateReviewAction = (action: ReviewActionStatus) => {
@@ -98,36 +173,59 @@ export const AdminVerificationReviewPanel: React.FC<AdminVerificationReviewPanel
     setPendingReviewAction(action);
   };
 
-  const handleConfirmReviewAction = () => {
-    if (!pendingReviewAction) return;
+  const handleConfirmReviewAction = async () => {
+    if (!pendingReviewAction || !providerId || submittingReview) return;
 
-    const updated = reviewProviderVerification({
-      providerId,
-      providerMeta: {
-        providerName,
-        businessName,
-        category,
-        email,
-        verificationType: verification?.verificationType || 'FREELANCER',
-        gstin: verification?.gstin,
-      },
-      status: pendingReviewAction,
-      reviewedBy: 'Master Admin',
-      rejectionReason:
-        pendingReviewAction === 'REJECTED' || pendingReviewAction === 'RESUBMISSION_REQUIRED'
-          ? reasonInput.trim()
-          : undefined,
-      adminRemarks: adminRemarks.trim(),
-      gstReviewDetails:
-        verification?.verificationType === 'GST_REGISTERED' ? gstDetails : undefined,
-    });
-
-    setVerification(updated);
-    setPendingReviewAction(null);
+    setSubmittingReview(true);
     setReviewError(null);
-    setReviewSuccess(
-      `Verification status updated to ${updated.status.replace('_', ' ')} (frontend review state).`
-    );
+    setReviewSuccess(null);
+
+    try {
+      const hasAnyGstField = Object.values(gstDetails).some((v) => v.trim().length > 0);
+      const payload: {
+        status: ReviewActionStatus;
+        rejectionReason?: string;
+        resubmissionInstructions?: string;
+        adminRemarks?: string;
+        gstReviewDetails?: GSTReviewDetails;
+      } = {
+        status: pendingReviewAction,
+        ...(adminRemarks.trim() ? { adminRemarks: adminRemarks.trim() } : {}),
+        ...(verification?.verificationType === 'GST_REGISTERED' && hasAnyGstField
+          ? { gstReviewDetails: gstDetails }
+          : {}),
+      };
+
+      if (pendingReviewAction === 'REJECTED') {
+        payload.rejectionReason = reasonInput.trim();
+      } else if (pendingReviewAction === 'RESUBMISSION_REQUIRED') {
+        payload.resubmissionInstructions = reasonInput.trim();
+        payload.rejectionReason = reasonInput.trim();
+      }
+
+      const res: any = await adminApi.reviewVerification(providerId, payload);
+      const updated = normalizeBackendVerification(res);
+      if (updated) {
+        setVerification(updated);
+      } else {
+        await fetchVerificationDetails();
+      }
+
+      setPendingReviewAction(null);
+      setReviewSuccess(
+        `Verification status updated to ${pendingReviewAction.replace('_', ' ')}.`
+      );
+      emitVerificationUpdate(providerId);
+    } catch (err: any) {
+      setPendingReviewAction(null);
+      if (err instanceof ApiError) {
+        setReviewError(err.message || 'Failed to record verification review.');
+      } else {
+        setReviewError('Network error while updating verification review.');
+      }
+    } finally {
+      setSubmittingReview(false);
+    }
   };
 
   const formatDate = (iso?: string) => {
@@ -145,6 +243,10 @@ export const AdminVerificationReviewPanel: React.FC<AdminVerificationReviewPanel
     }
   };
 
+  const isNotSubmitted =
+    !verification ||
+    (verification.status === 'NOT_SUBMITTED' && !verification.verificationType && !verification.id);
+
   return (
     <section className="p-6 sm:p-8 rounded-3xl bg-surface-container-high/60 backdrop-blur-xl border border-surface-container-highest/60 shadow-xl space-y-6">
       {/* Section Header */}
@@ -153,9 +255,6 @@ export const AdminVerificationReviewPanel: React.FC<AdminVerificationReviewPanel
           <div className="flex items-center gap-2 flex-wrap">
             <Icon name="verified_user" className="text-primary text-[22px]" />
             <h2 className="font-title-lg font-bold text-on-surface">Verification Details</h2>
-            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-surface-container text-outline border border-surface-container-highest">
-              Manual Admin Review (Frontend Only)
-            </span>
           </div>
           <p className="text-xs text-on-surface-variant">
             Inspect submitted verification credentials and record the manual admin review outcome.
@@ -165,6 +264,15 @@ export const AdminVerificationReviewPanel: React.FC<AdminVerificationReviewPanel
         <div className="flex items-center gap-2 flex-wrap">
           <VerificationTypeBadge type={verification?.verificationType} />
           <VerificationStatusBadge status={verification?.status || 'NOT_SUBMITTED'} size="md" />
+          <button
+            type="button"
+            onClick={fetchVerificationDetails}
+            disabled={loading}
+            className="p-2 rounded-xl bg-surface-container hover:bg-surface-container-high border border-surface-container-highest text-on-surface-variant hover:text-on-surface disabled:opacity-50"
+            title="Refresh verification details from backend"
+          >
+            <Icon name="refresh" className={`text-[16px] ${loading ? 'animate-spin' : ''}`} />
+          </button>
         </div>
       </div>
 
@@ -193,14 +301,36 @@ export const AdminVerificationReviewPanel: React.FC<AdminVerificationReviewPanel
         </div>
       )}
 
-      {!verification ? (
+      {loading ? (
+        <div className="space-y-4 animate-pulse">
+          <div className="h-24 rounded-2xl bg-surface-container/60" />
+          <div className="h-36 rounded-2xl bg-surface-container/60" />
+        </div>
+      ) : fetchError ? (
+        <div className="p-6 rounded-2xl bg-error/10 border border-error/30 text-error flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <Icon name="error" className="text-[24px] shrink-0 mt-0.5" />
+            <div>
+              <p className="text-sm font-bold">Unable to load verification details</p>
+              <p className="text-xs opacity-90 mt-0.5">{fetchError}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={fetchVerificationDetails}
+            className="px-4 py-2 rounded-xl bg-error text-on-error text-xs font-semibold shrink-0"
+          >
+            Try Again
+          </button>
+        </div>
+      ) : isNotSubmitted ? (
         <div className="p-6 rounded-2xl bg-surface-container/70 border border-surface-container-highest/60 text-center space-y-2">
           <Icon name="pending_actions" className="text-[32px] text-outline mx-auto" />
           <p className="text-sm font-bold text-on-surface">
             No Verification Submission Found
           </p>
           <p className="text-xs text-on-surface-variant max-w-md mx-auto">
-            This provider has not submitted GSTIN or freelancer supporting documents in the current frontend session yet.
+            This provider has not submitted GSTIN or freelancer supporting documents yet.
           </p>
         </div>
       ) : (
@@ -409,6 +539,7 @@ export const AdminVerificationReviewPanel: React.FC<AdminVerificationReviewPanel
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {verification.documents.map((doc) => {
                     const isImage = doc.fileType.startsWith('image/');
+                    const isBusy = loadingDocId === doc.id;
                     return (
                       <div
                         key={doc.id}
@@ -425,9 +556,9 @@ export const AdminVerificationReviewPanel: React.FC<AdminVerificationReviewPanel
                           </div>
 
                           <div className="flex items-center gap-3">
-                            {isImage && doc.previewUrl ? (
+                            {isImage && (doc.signedUrl || doc.previewUrl) ? (
                               <img
-                                src={doc.previewUrl}
+                                src={doc.signedUrl || doc.previewUrl}
                                 alt={doc.fileName}
                                 className="w-12 h-12 rounded-xl object-cover border border-surface-container-highest shrink-0"
                               />
@@ -458,30 +589,24 @@ export const AdminVerificationReviewPanel: React.FC<AdminVerificationReviewPanel
                         </div>
 
                         <div className="flex items-center gap-2 pt-2 border-t border-surface-container-highest/40">
-                          {doc.previewUrl ? (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => setPreviewDoc(doc)}
-                                className="flex-1 py-2 px-3 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs font-semibold border border-surface-container-highest flex items-center justify-center gap-1.5"
-                              >
-                                <Icon name="visibility" className="text-[15px]" />
-                                <span>Preview</span>
-                              </button>
-                              <a
-                                href={doc.previewUrl}
-                                download={doc.fileName}
-                                className="flex-1 py-2 px-3 rounded-xl bg-primary/15 hover:bg-primary/25 text-primary text-xs font-bold border border-primary/30 flex items-center justify-center gap-1.5"
-                              >
-                                <Icon name="download" className="text-[15px]" />
-                                <span>Download</span>
-                              </a>
-                            </>
-                          ) : (
-                            <span className="text-[11px] text-outline italic">
-                              Seeded frontend demo metadata (no binary file uploaded in this session).
-                            </span>
-                          )}
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handlePreviewDocument(doc)}
+                            className="flex-1 py-2 px-3 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs font-semibold border border-surface-container-highest flex items-center justify-center gap-1.5 disabled:opacity-50"
+                          >
+                            <Icon name="visibility" className="text-[15px]" />
+                            <span>{isBusy ? 'Loading...' : 'Preview'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleDownloadDocument(doc)}
+                            className="flex-1 py-2 px-3 rounded-xl bg-primary/15 hover:bg-primary/25 text-primary text-xs font-bold border border-primary/30 flex items-center justify-center gap-1.5 disabled:opacity-50"
+                          >
+                            <Icon name="download" className="text-[15px]" />
+                            <span>Download</span>
+                          </button>
                         </div>
                       </div>
                     );
@@ -491,8 +616,11 @@ export const AdminVerificationReviewPanel: React.FC<AdminVerificationReviewPanel
             </div>
           )}
 
-          {/* Current Review Summary (if reviewed or has reason) */}
-          {(verification.reviewedAt || verification.rejectionReason || verification.adminRemarks) && (
+          {/* Current Review Summary */}
+          {(verification.reviewedAt ||
+            verification.rejectionReason ||
+            verification.resubmissionInstructions ||
+            verification.adminRemarks) && (
             <div className="p-4 rounded-2xl bg-surface-container/60 border border-surface-container-highest/60 space-y-2 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-bold uppercase tracking-wider text-outline text-[11px]">
@@ -505,9 +633,10 @@ export const AdminVerificationReviewPanel: React.FC<AdminVerificationReviewPanel
                   </span>
                 )}
               </div>
-              {verification.rejectionReason && (
+              {(verification.rejectionReason || verification.resubmissionInstructions) && (
                 <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-200">
-                  <strong>Reason / Instructions:</strong> {verification.rejectionReason}
+                  <strong>Reason / Instructions:</strong>{' '}
+                  {verification.resubmissionInstructions || verification.rejectionReason}
                 </div>
               )}
               {verification.adminRemarks && (
@@ -560,8 +689,9 @@ export const AdminVerificationReviewPanel: React.FC<AdminVerificationReviewPanel
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <button
                 type="button"
+                disabled={submittingReview}
                 onClick={() => handleInitiateReviewAction('VERIFIED')}
-                className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-[0_0_12px_rgba(16,185,129,0.25)] transition-all"
+                className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 shadow-[0_0_12px_rgba(16,185,129,0.25)] transition-all"
               >
                 <Icon name="verified" className="text-[16px]" />
                 <span>Mark as Verified</span>
@@ -569,8 +699,9 @@ export const AdminVerificationReviewPanel: React.FC<AdminVerificationReviewPanel
 
               <button
                 type="button"
+                disabled={submittingReview}
                 onClick={() => handleInitiateReviewAction('RESUBMISSION_REQUIRED')}
-                className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-[0_0_12px_rgba(245,158,11,0.25)] transition-all"
+                className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 shadow-[0_0_12px_rgba(245,158,11,0.25)] transition-all"
               >
                 <Icon name="refresh" className="text-[16px]" />
                 <span>Request Resubmission</span>
@@ -578,14 +709,42 @@ export const AdminVerificationReviewPanel: React.FC<AdminVerificationReviewPanel
 
               <button
                 type="button"
+                disabled={submittingReview}
                 onClick={() => handleInitiateReviewAction('REJECTED')}
-                className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-[0_0_12px_rgba(244,63,94,0.25)] transition-all"
+                className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 shadow-[0_0_12px_rgba(244,63,94,0.25)] transition-all"
               >
                 <Icon name="cancel" className="text-[16px]" />
                 <span>Reject</span>
               </button>
             </div>
           </div>
+
+          {/* Audit Logs */}
+          {verification.auditLogs && verification.auditLogs.length > 0 && (
+            <div className="p-4 rounded-2xl bg-surface-container/50 border border-surface-container-highest/50 space-y-2.5 text-xs">
+              <span className="font-bold uppercase tracking-wider text-outline text-[11px] block">
+                Verification Audit Trail
+              </span>
+              <div className="space-y-2">
+                {verification.auditLogs.map((log) => (
+                  <div
+                    key={log.id}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 p-2.5 rounded-xl bg-surface-container-low border border-surface-container-highest/40"
+                  >
+                    <div>
+                      <span className="font-bold text-on-surface">{log.action}</span>
+                      {log.previousStatus && log.newStatus && (
+                        <span className="text-on-surface-variant ml-2">
+                          ({log.previousStatus} → {log.newStatus})
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[11px] text-outline">{formatDate(log.createdAt)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -619,7 +778,7 @@ export const AdminVerificationReviewPanel: React.FC<AdminVerificationReviewPanel
                   Confirm Verification Review
                 </h3>
                 <p className="text-xs text-on-surface-variant">
-                  Frontend demonstration state update
+                  Persist admin decision to backend
                 </p>
               </div>
             </div>
@@ -639,6 +798,7 @@ export const AdminVerificationReviewPanel: React.FC<AdminVerificationReviewPanel
             <div className="flex items-center justify-end gap-2.5">
               <button
                 type="button"
+                disabled={submittingReview}
                 onClick={() => setPendingReviewAction(null)}
                 className="px-4 py-2 rounded-xl bg-surface-container hover:bg-surface-container-highest text-on-surface text-xs font-semibold"
               >
@@ -646,11 +806,21 @@ export const AdminVerificationReviewPanel: React.FC<AdminVerificationReviewPanel
               </button>
               <button
                 type="button"
+                disabled={submittingReview}
                 onClick={handleConfirmReviewAction}
-                className="px-4 py-2 rounded-xl bg-primary hover:bg-tertiary text-on-primary text-xs font-bold flex items-center gap-1.5"
+                className="px-4 py-2 rounded-xl bg-primary hover:bg-tertiary text-on-primary text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
               >
-                <Icon name="check" className="text-[15px]" />
-                <span>Confirm &amp; Record</span>
+                {submittingReview ? (
+                  <>
+                    <span className="w-3.5 h-3.5 border-2 border-on-primary border-t-transparent rounded-full animate-spin" />
+                    <span>Saving...</span>
+                  </>
+                ) : (
+                  <>
+                    <Icon name="check" className="text-[15px]" />
+                    <span>Confirm &amp; Record</span>
+                  </>
+                )}
               </button>
             </div>
           </div>

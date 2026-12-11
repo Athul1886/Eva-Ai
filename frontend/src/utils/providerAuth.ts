@@ -1,7 +1,7 @@
 import { ProviderAccount, ProviderSession, ProviderCategoryType, CategorySpecificData } from '../types/provider';
 import { Booking, BookingStatus } from '../types/booking';
 import { Provider } from '../types/service';
-import { getPublicProviderVerification } from './verificationStore';
+import { normalizePublicVerification } from './verificationStore';
 import {
   authApi,
   providersApi,
@@ -682,6 +682,10 @@ export function normalizeBackendProviderProfile(
     existingFallback?.profileImage;
 
   const approvalStatus = data.approvalStatus || data.approval_status || existingFallback?.approvalStatus || 'APPROVED';
+  const verification =
+    data.verification || rawProvider.verification || raw.verification
+      ? normalizePublicVerification(data.verification || rawProvider.verification || raw.verification)
+      : (existingFallback as any)?.verification;
   const createdAt = data.createdAt || data.created_at || existingFallback?.createdAt || new Date().toISOString();
   const updatedAt = data.updatedAt || data.updated_at || existingFallback?.updatedAt || new Date().toISOString();
 
@@ -790,6 +794,7 @@ export function normalizeBackendProviderProfile(
     category,
     profileImage,
     approvalStatus,
+    ...(verification ? { verification } : {}),
     categoryData: mergedCategoryData,
     createdAt,
     updatedAt,
@@ -1075,7 +1080,10 @@ export function mapProviderAccountToDisplayProvider(account: ProviderAccount): P
         : ['Signature Event Services'],
     tags: [
       account.category || 'Service',
-      ...(getPublicProviderVerification(account.id, account.email).isVerified ? ['Verified Partner'] : []),
+      ...((account as any)?.verification &&
+      normalizePublicVerification((account as any).verification).isVerified
+        ? ['Verified Partner']
+        : []),
     ],
     images: imagesList,
     priceRange: rawStarting > 0 ? `₹${rawStarting.toLocaleString('en-IN')}+` : 'Contact for pricing',

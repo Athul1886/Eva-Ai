@@ -65,7 +65,7 @@ export const VerificationStatusBadge: React.FC<VerificationStatusBadgeProps> = (
 };
 
 interface VerificationTypeBadgeProps {
-  type?: VerificationType;
+  type?: VerificationType | null;
 }
 
 export const VerificationTypeBadge: React.FC<VerificationTypeBadgeProps> = ({ type }) => {

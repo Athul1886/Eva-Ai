@@ -4,16 +4,14 @@ import Icon from '../components/common/Icon';
 import { adminApi, AdminDashboardStats, ApiError } from '../api/api';
 import { getAdminSession } from '../utils/adminAuth';
 import AdminVerificationTab from '../components/verification/AdminVerificationTab';
-import { getAllVerifications, VERIFICATION_EVENT_NAME } from '../utils/verificationStore';
+import { VERIFICATION_EVENT_NAME } from '../utils/verificationStore';
 
 export const AdminDashboardPage: React.FC = () => {
   const session = getAdminSession();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialTab = searchParams.get('tab') === 'verification' ? 'verification' : 'overview';
   const [activeTab, setActiveTab] = useState<'overview' | 'verification'>(initialTab);
-  const [pendingVerificationsCount, setPendingVerificationsCount] = useState<number>(
-    () => getAllVerifications().filter((v) => v.status === 'PENDING').length
-  );
+  const [pendingVerificationsCount, setPendingVerificationsCount] = useState<number>(0);
   const [stats, setStats] = useState<AdminDashboardStats | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -49,8 +47,21 @@ export const AdminDashboardPage: React.FC = () => {
     }
   };
 
+  const fetchPendingVerificationsCount = async () => {
+    try {
+      const res: any = await adminApi.getVerifications({ limit: 1 });
+      const pending = res?.counts?.PENDING ?? res?.data?.counts?.PENDING;
+      if (typeof pending === 'number') {
+        setPendingVerificationsCount(pending);
+      }
+    } catch {
+      // Non-blocking count indicator
+    }
+  };
+
   useEffect(() => {
     fetchStats();
+    fetchPendingVerificationsCount();
   }, []);
 
   useEffect(() => {
@@ -60,9 +71,7 @@ export const AdminDashboardPage: React.FC = () => {
 
   useEffect(() => {
     const syncVerifications = () => {
-      setPendingVerificationsCount(
-        getAllVerifications().filter((v) => v.status === 'PENDING').length
-      );
+      fetchPendingVerificationsCount();
     };
     window.addEventListener(VERIFICATION_EVENT_NAME, syncVerifications);
     return () => window.removeEventListener(VERIFICATION_EVENT_NAME, syncVerifications);

@@ -3,13 +3,11 @@ import { useParams, Link } from 'react-router-dom';
 import Icon from '../components/common/Icon';
 import { providersApi, adminApi, ApiError } from '../api/api';
 import AdminVerificationReviewPanel from '../components/verification/AdminVerificationReviewPanel';
-import { getVerificationByProviderId } from '../utils/verificationStore';
 
 export const AdminProviderDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
 
   const [providerData, setProviderData] = useState<any | null>(null);
-  const [isMockVerificationFallback, setIsMockVerificationFallback] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -24,30 +22,19 @@ export const AdminProviderDetailPage: React.FC = () => {
     if (!id) return;
     setLoading(true);
     setError(null);
-    setIsMockVerificationFallback(false);
     try {
-      const res: any = await providersApi.getById(id);
-      // Normalize response object safely
-      const raw = res?.data || res?.provider || res;
+      let raw: any = null;
+      try {
+        const res: any = await providersApi.getById(id);
+        raw = res?.data || res?.provider || res;
+      } catch (publicErr: any) {
+        // Pending/rejected providers may only be accessible via admin endpoint
+        const adminRes: any = await adminApi.getProviderById(id);
+        raw = adminRes?.data?.provider || adminRes?.provider || adminRes?.data || adminRes;
+      }
       setProviderData(raw);
     } catch (err: any) {
-      const mockVerification = getVerificationByProviderId(id);
-      if (mockVerification) {
-        setIsMockVerificationFallback(true);
-        setProviderData({
-          id: mockVerification.providerId,
-          fullName: mockVerification.providerName || 'Demo Provider',
-          businessName: mockVerification.businessName || 'Demo Business',
-          category: mockVerification.category || 'Service Provider',
-          email: mockVerification.email || 'Not provided',
-          phone: 'Not provided',
-          location: mockVerification.gstReviewDetails?.registeredAddress || 'Kerala, India',
-          description:
-            'Frontend demonstration provider dossier created for testing the Provider Verification review workflow.',
-          approvalStatus: 'PENDING',
-          isActive: true,
-        });
-      } else if (err instanceof ApiError) {
+      if (err instanceof ApiError) {
         setError(err.message || 'Failed to load provider details from the backend.');
       } else {
         setError('Network connectivity failure. Unable to reach provider details endpoint.');
@@ -399,15 +386,10 @@ export const AdminProviderDetailPage: React.FC = () => {
           {/* Action Decision Control Box */}
           <div className="bg-surface-container-lowest/80 p-5 rounded-2xl border border-surface-container-highest/80 space-y-3 shrink-0 lg:max-w-xs w-full">
             <span className="block text-[11px] font-bold uppercase tracking-widest text-primary">
-              {isMockVerificationFallback ? 'Demo Dossier Mode' : 'Governance Action'}
+              Governance Action
             </span>
 
-            {isMockVerificationFallback ? (
-              <p className="text-xs text-on-surface-variant leading-relaxed">
-                This is a frontend verification demo record. Use the <strong>Verification Details</strong> panel below to test GSTIN lookup, document review, and admin verification status actions.
-              </p>
-            ) : (
-              <div className="flex flex-col gap-2">
+            <div className="flex flex-col gap-2">
               {/* If Pending, primary actions are Approve and Reject */}
               {approvalStatus === 'PENDING' && (
                 <>
@@ -476,19 +458,19 @@ export const AdminProviderDetailPage: React.FC = () => {
                   </button>
                 </>
               )}
-              </div>
-            )}
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Provider Verification Details Section (Frontend Review Panel) */}
+      {/* Provider Verification Details Section */}
       <AdminVerificationReviewPanel
         providerId={id || ''}
         providerName={providerName}
         businessName={businessName}
         category={category}
         email={email}
+        initialVerification={providerData?.verification}
       />
 
       {/* Detail Content Grid */}

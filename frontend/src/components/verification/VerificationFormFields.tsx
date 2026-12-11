@@ -21,6 +21,7 @@ interface VerificationFormFieldsProps {
   onGstinChange: (value: string) => void;
   documents: VerificationDocument[];
   onDocumentsChange: (docs: VerificationDocument[]) => void;
+  onExistingDocumentReplacedOrRemoved?: (docId: string) => void;
   errors?: Record<string, string>;
   onClearError?: (key: string) => void;
 }
@@ -32,6 +33,7 @@ export const VerificationFormFields: React.FC<VerificationFormFieldsProps> = ({
   onGstinChange,
   documents,
   onDocumentsChange,
+  onExistingDocumentReplacedOrRemoved,
   errors = {},
   onClearError,
 }) => {
@@ -56,6 +58,7 @@ export const VerificationFormFields: React.FC<VerificationFormFieldsProps> = ({
       description: '',
       previewUrl,
       uploadedAt: new Date().toISOString(),
+      file,
     };
   };
 
@@ -91,6 +94,11 @@ export const VerificationFormFields: React.FC<VerificationFormFieldsProps> = ({
       return;
     }
 
+    const existingDoc = documents.find((d) => d.id === replacingDocId);
+    if (existingDoc && !existingDoc.file && existingDoc.id) {
+      onExistingDocumentReplacedOrRemoved?.(existingDoc.id);
+    }
+
     const updated = documents.map((doc) => {
       if (doc.id !== replacingDocId) return doc;
       if (doc.previewUrl && doc.previewUrl.startsWith('blob:')) {
@@ -113,6 +121,9 @@ export const VerificationFormFields: React.FC<VerificationFormFieldsProps> = ({
 
   const handleRemoveDocument = (docId: string) => {
     const target = documents.find((d) => d.id === docId);
+    if (target && !target.file && target.id) {
+      onExistingDocumentReplacedOrRemoved?.(target.id);
+    }
     if (target?.previewUrl && target.previewUrl.startsWith('blob:')) {
       URL.revokeObjectURL(target.previewUrl);
     }
@@ -551,7 +562,7 @@ export const VerificationFormFields: React.FC<VerificationFormFieldsProps> = ({
             <div className="space-y-0.5 leading-relaxed">
               <p className="font-semibold text-on-surface">Privacy &amp; Confidentiality Notice</p>
               <p className="text-[11px]">
-                Submitted documents are visible only to authorized Eva-Ai administrators for review. Sensitive document numbers and uploaded files are never displayed publicly on your provider profile. (Note: In this frontend preview, files remain temporarily in browser memory only and are not transmitted or stored on a backend server yet.)
+                Submitted documents are visible only to authorized Eva-Ai administrators for review. Sensitive document numbers and uploaded files are never displayed publicly on your provider profile.
               </p>
             </div>
           </div>

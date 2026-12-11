@@ -12,11 +12,11 @@ import {
   fetchAndCacheProviderDetails,
   normalizeProviderCategory,
 } from '../utils/providerAuth';
-import { eventsApi, getStoredAccessToken } from '../api/api';
+import { eventsApi, getStoredAccessToken, providersApi } from '../api/api';
 import { PublicProviderVerification } from '../types/verification';
 import {
-  getPublicProviderVerification,
   getVerificationTypeLabel,
+  normalizePublicVerification,
   VERIFICATION_EVENT_NAME,
 } from '../utils/verificationStore';
 
@@ -38,19 +38,40 @@ export const ProviderDetailsPage: React.FC = () => {
     isVerified: false,
   });
 
-  // Sync safe public verification information (never exposes sensitive documents or admin remarks)
+  // Sync safe public verification information from backend (never exposes sensitive documents or admin remarks)
   useEffect(() => {
-    const syncPublicVerification = () => {
-      if (provider?.id || providerId) {
-        setPublicVerification(
-          getPublicProviderVerification(provider?.id || providerId, account?.email)
-        );
+    let isMounted = true;
+
+    const loadPublicVerification = async () => {
+      const targetId = provider?.id || providerId;
+      if (!targetId) return;
+
+      if ((account as any)?.verification) {
+        if (isMounted) {
+          setPublicVerification(normalizePublicVerification((account as any).verification));
+        }
+      }
+
+      try {
+        const res: any = await providersApi.getPublicVerificationStatus(targetId);
+        if (isMounted) {
+          setPublicVerification(normalizePublicVerification(res));
+        }
+      } catch {
+        // Fallback to embedded account verification if endpoint unavailable
+        if (isMounted && (account as any)?.verification) {
+          setPublicVerification(normalizePublicVerification((account as any).verification));
+        }
       }
     };
-    syncPublicVerification();
-    window.addEventListener(VERIFICATION_EVENT_NAME, syncPublicVerification);
-    return () => window.removeEventListener(VERIFICATION_EVENT_NAME, syncPublicVerification);
-  }, [provider?.id, providerId, account?.email]);
+
+    loadPublicVerification();
+    window.addEventListener(VERIFICATION_EVENT_NAME, loadPublicVerification);
+    return () => {
+      isMounted = false;
+      window.removeEventListener(VERIFICATION_EVENT_NAME, loadPublicVerification);
+    };
+  }, [provider?.id, providerId, account]);
 
   // Reset selected gallery image and package when navigating between different providers
   useEffect(() => {

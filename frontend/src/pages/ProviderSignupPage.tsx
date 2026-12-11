@@ -12,14 +12,16 @@ import {
 } from '../utils/providerAuth';
 import {
   authApi,
+  providersApi,
   setStoredAccessToken,
   setStoredRefreshToken,
   ApiError,
 } from '../api/api';
 import { VerificationDocument, VerificationType } from '../types/verification';
 import {
+  buildFreelancerVerificationFormData,
+  emitVerificationUpdate,
   getDocumentTypeLabel,
-  submitProviderVerification,
   validateGSTIN,
 } from '../utils/verificationStore';
 import VerificationFormFields from '../components/verification/VerificationFormFields';
@@ -271,8 +273,8 @@ export const ProviderSignupPage: React.FC = () => {
     try {
       const chosenCategory = (normalizeProviderCategory(selectedCategory) as ProviderCategoryType) || (selectedCategory as ProviderCategoryType) || '';
 
-      // 1. Submit registration payload to backend API (do NOT send confirmPassword or auth tokens)
-      const res = await authApi.register({
+      // 1. Submit registration payload to backend API (with verificationType & gstin when GST_REGISTERED)
+      const registrationPayload: Record<string, any> = {
         fullName: basicInfo.fullName.trim(),
         businessName: basicInfo.businessName.trim(),
         email: cleanEmail,
@@ -289,7 +291,16 @@ export const ProviderSignupPage: React.FC = () => {
         experience_years: yearsExpNum,
         years: yearsExpNum,
         startingPrice: startingPriceNum,
-      });
+      };
+
+      if (verificationType === 'GST_REGISTERED') {
+        registrationPayload.verificationType = 'GST_REGISTERED';
+        registrationPayload.gstin = gstin.trim().toUpperCase();
+      } else if (verificationType === 'FREELANCER') {
+        registrationPayload.verificationType = 'FREELANCER';
+      }
+
+      const res = await authApi.register(registrationPayload as any);
 
       // 2. Extract access token, refresh token, and backend user info
       const accessToken =
@@ -318,7 +329,13 @@ export const ProviderSignupPage: React.FC = () => {
               : null;
 
       const backendUserId =
-        backendUser?.id || backendUser?._id || backendUser?.userId || backendUser?.providerId || res?.data?.provider?.id;
+        res?.data?.provider?.id ||
+        res?.provider?.id ||
+        backendUser?.providerId ||
+        backendUser?.providerProfile?.id ||
+        backendUser?.id ||
+        backendUser?._id ||
+        backendUser?.userId;
 
       // 3. Centralized token persistence
       if (accessToken) {
@@ -372,19 +389,35 @@ export const ProviderSignupPage: React.FC = () => {
       };
       setProviderSession(session);
 
-      // 6. Record frontend-only verification submission in isolated in-memory store
-      if (verificationType) {
-        submitProviderVerification({
-          providerId: finalProviderId,
-          providerName: newProvider.fullName,
-          businessName: newProvider.businessName,
-          category: newProvider.category,
-          email: newProvider.email,
-          verificationType,
-          gstin: verificationType === 'GST_REGISTERED' ? gstin : undefined,
-          documents: verificationType === 'FREELANCER' ? verificationDocs : [],
-        });
+      // 6. Submit freelancer verification documents to dedicated backend endpoint using returned JWT
+      if (verificationType === 'FREELANCER' && verificationDocs.length > 0) {
+        if (!accessToken) {
+          throw new ApiError(
+            401,
+            'Account created, but no access token was returned to upload verification documents. Please sign in and upload them from your Provider Dashboard.'
+          );
+        }
+        const formData = buildFreelancerVerificationFormData(verificationDocs);
+        try {
+          await providersApi.submitVerification(formData, accessToken);
+        } catch (docErr: any) {
+          setIsSubmitting(false);
+          const docMsg =
+            docErr instanceof ApiError
+              ? docErr.message
+              : 'Your provider account was created, but uploading verification documents failed.';
+          setErrors((prev) => ({
+            ...prev,
+            submit: `${docMsg} You can sign in or open your Provider Dashboard to retry uploading documents.`,
+          }));
+          setTimeout(() => {
+            navigate('/provider/dashboard');
+          }, 2500);
+          return;
+        }
       }
+
+      emitVerificationUpdate(finalProviderId);
 
       setIsSubmitting(false);
       setIsSuccess(true);
