@@ -1,4 +1,5 @@
 import { getSupabaseAdmin } from '../config/supabase.js';
+import { adminGetVerificationDetails } from './verification.service.js';
 
 /**
  * Helper to format a provider profile record for Admin Panel API contract
@@ -84,7 +85,48 @@ export const listAllProviders = async ({ status, page = 1, limit = 100, search }
   const total = count || 0;
   const totalPages = Math.ceil(total / limitNum);
 
-  const providers = (rawProviders || []).map(formatAdminProviderSummary);
+  const providersList = rawProviders || [];
+  const providerIds = providersList.map((p) => p.id);
+  const verifMap = new Map();
+
+  if (providerIds.length > 0) {
+    try {
+      const { data: verifs } = await dbClient
+        .from('provider_verifications')
+        .select('id, provider_id, verification_type, verification_status, gstin, submitted_at, reviewed_at')
+        .in('provider_id', providerIds);
+      (verifs || []).forEach((v) => verifMap.set(v.provider_id, v));
+    } catch {
+      // Safe fallback if migration not yet applied
+    }
+  }
+
+  const providers = providersList.map((p) => {
+    const summary = formatAdminProviderSummary(p);
+    const v = verifMap.get(p.id);
+    return {
+      ...summary,
+      verification: v
+        ? {
+            id: v.id,
+            providerId: v.provider_id,
+            verificationType: v.verification_type,
+            status: v.verification_status,
+            gstin: v.gstin || null,
+            submittedAt: v.submitted_at || null,
+            reviewedAt: v.reviewed_at || null,
+          }
+        : {
+            id: null,
+            providerId: p.id,
+            verificationType: null,
+            status: 'NOT_SUBMITTED',
+            gstin: null,
+            submittedAt: null,
+            reviewedAt: null,
+          },
+    };
+  });
 
   return {
     total,
@@ -142,6 +184,13 @@ export const getAdminProviderById = async (providerId) => {
 
   const formatted = formatAdminProviderSummary(provider);
 
+  let verification = null;
+  try {
+    verification = await adminGetVerificationDetails(provider.id);
+  } catch {
+    // Safe fallback if migration not yet applied
+  }
+
   return {
     ...formatted,
     ...provider,
@@ -149,6 +198,7 @@ export const getAdminProviderById = async (providerId) => {
     status: (provider.approval_status || 'PENDING').toUpperCase(),
     services: services || [],
     portfolios: portfolios || [],
+    verification,
   };
 };
 

@@ -45,3 +45,53 @@ export const deleteFileFromStorage = async (bucketName, path) => {
     console.warn(`[StorageService] Failed to delete file ${path}:`, error.message);
   }
 };
+
+/**
+ * Upload a sensitive verification document buffer to a PRIVATE Supabase Storage bucket.
+ * Never generates or returns a public URL.
+ * @param {string} bucketName
+ * @param {string} path
+ * @param {Buffer} fileBuffer
+ * @param {string} mimeType
+ * @returns {Promise<{ storagePath: string }>}
+ */
+export const uploadPrivateFileToStorage = async (bucketName, path, fileBuffer, mimeType) => {
+  const adminClient = getSupabaseAdmin();
+
+  const { error } = await adminClient.storage
+    .from(bucketName)
+    .upload(path, fileBuffer, {
+      contentType: mimeType,
+      upsert: false,
+    });
+
+  if (error) {
+    throw new Error('Private storage upload failed: ' + error.message);
+  }
+
+  return { storagePath: path };
+};
+
+/**
+ * Generate a short-lived authenticated signed URL for a private storage object.
+ * @param {string} bucketName
+ * @param {string} path
+ * @param {number} expiresInSeconds - Defaults to 300 seconds (5 minutes)
+ * @returns {Promise<{ signedUrl: string, expiresIn: number }>}
+ */
+export const createSignedUrlForPrivateFile = async (bucketName, path, expiresInSeconds = 300) => {
+  const adminClient = getSupabaseAdmin();
+
+  const { data, error } = await adminClient.storage
+    .from(bucketName)
+    .createSignedUrl(path, expiresInSeconds);
+
+  if (error || !data?.signedUrl) {
+    throw new Error('Failed to generate signed document URL: ' + (error?.message || 'Unknown error'));
+  }
+
+  return {
+    signedUrl: data.signedUrl,
+    expiresIn: expiresInSeconds,
+  };
+};

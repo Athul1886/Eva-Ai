@@ -1,5 +1,6 @@
 import { getSupabaseClient, getSupabaseAdmin } from '../config/supabase.js';
 import { slugify } from '../utils/validators.js';
+import { maskGSTIN } from '../utils/verification.utils.js';
 
 /**
  * Register a new customer
@@ -179,6 +180,8 @@ export const registerProvider = async ({
   bio,
   experienceYears,
   startingPrice,
+  verificationType,
+  gstin,
 }) => {
   const anonClient = getSupabaseClient();
   const adminClient = getSupabaseAdmin();
@@ -372,6 +375,54 @@ export const registerProvider = async ({
     throw error;
   }
 
+  // 5B. Optional: Initialize provider verification record if verificationType provided at signup
+  let initialVerification = null;
+  if (verificationType) {
+    const isGst = verificationType === 'GST_REGISTERED' && Boolean(gstin);
+    const now = new Date().toISOString();
+    const { data: verifRow, error: verifErr } = await dbClient
+      .from('provider_verifications')
+      .upsert(
+        {
+          provider_id: providerProfile.id,
+          verification_type: verificationType,
+          gstin: isGst ? gstin : null,
+          verification_status: isGst ? 'PENDING' : 'NOT_SUBMITTED',
+          submitted_at: isGst ? now : null,
+        },
+        { onConflict: 'provider_id' }
+      )
+      .select('*')
+      .maybeSingle();
+
+    if (verifErr) {
+      console.warn('[AuthService] Could not initialize provider verification during signup:', verifErr.message);
+    } else if (verifRow) {
+      initialVerification = {
+        id: verifRow.id,
+        providerId: verifRow.provider_id,
+        verificationType: verifRow.verification_type,
+        status: verifRow.verification_status,
+        gstin: verifRow.gstin || undefined,
+        submittedAt: verifRow.submitted_at || undefined,
+      };
+      if (isGst) {
+        await dbClient.from('verification_audit_logs').insert({
+          verification_id: verifRow.id,
+          provider_id: providerProfile.id,
+          action: 'SUBMITTED',
+          previous_status: 'NOT_SUBMITTED',
+          new_status: 'PENDING',
+          metadata: {
+            source: 'provider_signup',
+            verificationType: 'GST_REGISTERED',
+            maskedGstin: maskGSTIN(gstin),
+          },
+        });
+      }
+    }
+  }
+
   // 6. Session resolution
   let session = authSession;
 
@@ -429,6 +480,7 @@ export const registerProvider = async ({
           name: categoryRecord.name,
           slug: categoryRecord.slug,
         },
+        verification: initialVerification || undefined,
       },
     },
   };
@@ -523,6 +575,28 @@ export const login = async ({ email, password }) => {
       .maybeSingle();
 
     if (pProfile) {
+      let verificationSummary = null;
+      try {
+        const { data: vRow } = await dbClient
+          .from('provider_verifications')
+          .select('id, provider_id, verification_type, verification_status, gstin, submitted_at, reviewed_at')
+          .eq('provider_id', pProfile.id)
+          .maybeSingle();
+        if (vRow) {
+          verificationSummary = {
+            id: vRow.id,
+            providerId: vRow.provider_id,
+            verificationType: vRow.verification_type,
+            status: vRow.verification_status,
+            gstin: vRow.gstin || undefined,
+            submittedAt: vRow.submitted_at || undefined,
+            reviewedAt: vRow.reviewed_at || undefined,
+          };
+        }
+      } catch {
+        // Safe fallback if migration not yet applied
+      }
+
       providerProfile = {
         id: pProfile.id,
         businessName: pProfile.business_name,
@@ -540,6 +614,12 @@ export const login = async ({ email, password }) => {
               slug: pProfile.primary_category.slug,
             }
           : null,
+        verification: verificationSummary || {
+          id: null,
+          providerId: pProfile.id,
+          verificationType: null,
+          status: 'NOT_SUBMITTED',
+        },
       };
     }
   }
@@ -617,6 +697,28 @@ export const getUserProfile = async (userId, authUser = null) => {
       .maybeSingle();
 
     if (pProfile) {
+      let verificationSummary = null;
+      try {
+        const { data: vRow } = await dbClient
+          .from('provider_verifications')
+          .select('id, provider_id, verification_type, verification_status, gstin, submitted_at, reviewed_at')
+          .eq('provider_id', pProfile.id)
+          .maybeSingle();
+        if (vRow) {
+          verificationSummary = {
+            id: vRow.id,
+            providerId: vRow.provider_id,
+            verificationType: vRow.verification_type,
+            status: vRow.verification_status,
+            gstin: vRow.gstin || undefined,
+            submittedAt: vRow.submitted_at || undefined,
+            reviewedAt: vRow.reviewed_at || undefined,
+          };
+        }
+      } catch {
+        // Safe fallback if migration not yet applied
+      }
+
       providerProfile = {
         id: pProfile.id,
         businessName: pProfile.business_name,
@@ -634,6 +736,12 @@ export const getUserProfile = async (userId, authUser = null) => {
               slug: pProfile.primary_category.slug,
             }
           : null,
+        verification: verificationSummary || {
+          id: null,
+          providerId: pProfile.id,
+          verificationType: null,
+          status: 'NOT_SUBMITTED',
+        },
       };
     }
   }

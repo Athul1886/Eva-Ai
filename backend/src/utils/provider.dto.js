@@ -1,3 +1,5 @@
+import { formatPublicVerificationDTO } from './verification.utils.js';
+
 /**
  * Provider DTO formatters for Eva-Ai
  * Formats database records from provider_profiles, services, and provider_portfolios
@@ -57,7 +59,8 @@ export const formatPublicProviderDTO = (
   provider,
   services = [],
   portfolios = [],
-  unavailableDates = []
+  unavailableDates = [],
+  publicVerification = null
 ) => {
   if (!provider) return null;
 
@@ -146,6 +149,7 @@ export const formatPublicProviderDTO = (
     available: true,
     featured: rating >= 4.8,
     approvalStatus: provider.approval_status || provider.approvalStatus || 'approved',
+    verification: formatPublicVerificationDTO(publicVerification),
     packages,
     portfolios: formattedPortfolios,
     unavailableDates: Array.isArray(unavailableDates) ? unavailableDates : [],

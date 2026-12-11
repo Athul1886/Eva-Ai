@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import * as adminController from '../controllers/admin.controller.js';
+import * as verificationController from '../controllers/verification.controller.js';
 import {
   authenticate,
   requireAdmin,
@@ -98,5 +99,70 @@ router.post('/providers/:id/reject', authenticate, requireAdmin, adminController
  * @access  Protected (Admin only)
  */
 router.post('/providers/:id/suspend', authenticate, requireAdmin, adminController.suspendProvider);
+
+// ==============================================================================
+// PROVIDER VERIFICATION SYSTEM ROUTES (ADMIN ONLY)
+// ==============================================================================
+
+/**
+ * @route   GET /api/admin/verifications
+ * @desc    List all provider verification requests with status/type filters & counts
+ * @access  Protected (Admin only)
+ */
+router.get('/verifications', authenticate, requireAdmin, verificationController.adminListVerifications);
+
+/**
+ * @route   GET /api/admin/verifications/:providerId
+ * @desc    Get full provider verification details, signed document URLs, and audit logs
+ * @access  Protected (Admin only)
+ */
+router.get('/verifications/:providerId', authenticate, requireAdmin, verificationController.adminGetVerificationDetails);
+
+/**
+ * @route   GET /api/admin/verifications/:providerId/documents/:docId/url
+ * @desc    Generate short-lived signed URL for private verification document inspection
+ * @access  Protected (Admin only)
+ */
+router.get(
+  '/verifications/:providerId/documents/:docId/url',
+  authenticate,
+  requireAdmin,
+  verificationController.adminGetDocumentSignedUrl
+);
+
+/**
+ * @route   PATCH /api/admin/verifications/:providerId/review
+ * @route   POST /api/admin/verifications/:providerId/review
+ * @desc    Review provider verification (VERIFIED, REJECTED, RESUBMISSION_REQUIRED)
+ * @access  Protected (Admin only)
+ */
+router.patch('/verifications/:providerId/review', authenticate, requireAdmin, verificationController.adminReviewVerification);
+router.post('/verifications/:providerId/review', authenticate, requireAdmin, verificationController.adminReviewVerification);
+
+/**
+ * @route   POST /api/admin/verifications/:providerId/approve
+ * @desc    Approve provider verification
+ * @access  Protected (Admin only)
+ */
+router.post('/verifications/:providerId/approve', authenticate, requireAdmin, verificationController.adminApproveVerification);
+
+/**
+ * @route   POST /api/admin/verifications/:providerId/reject
+ * @desc    Reject provider verification with mandatory reason
+ * @access  Protected (Admin only)
+ */
+router.post('/verifications/:providerId/reject', authenticate, requireAdmin, verificationController.adminRejectVerification);
+
+/**
+ * @route   POST /api/admin/verifications/:providerId/request-resubmission
+ * @desc    Request document resubmission with instructions
+ * @access  Protected (Admin only)
+ */
+router.post(
+  '/verifications/:providerId/request-resubmission',
+  authenticate,
+  requireAdmin,
+  verificationController.adminRequestResubmission
+);
 
 export default router;

@@ -1,3 +1,5 @@
+import { validateGSTIN, VERIFICATION_TYPES } from './verification.utils.js';
+
 /**
  * Input validation utilities for Eva-Ai Authentication and Provider Management
  */
@@ -147,6 +149,34 @@ export const validateProviderPayload = (data = {}) => {
     };
   }
 
+  const rawVerificationType = (data.verificationType || data.verification_type || '').toString().trim().toUpperCase();
+  let verificationType = undefined;
+  let normalizedGstin = undefined;
+
+  if (rawVerificationType) {
+    if (!VERIFICATION_TYPES.includes(rawVerificationType)) {
+      return {
+        isValid: false,
+        errorType: 'invalid_format',
+        message: `Invalid verificationType. Must be one of: ${VERIFICATION_TYPES.join(', ')}`,
+        missingFields: [],
+      };
+    }
+    verificationType = rawVerificationType;
+    if (verificationType === 'GST_REGISTERED') {
+      const gstCheck = validateGSTIN(data.gstin || '');
+      if (!gstCheck.valid) {
+        return {
+          isValid: false,
+          errorType: 'invalid_format',
+          message: gstCheck.error,
+          missingFields: [],
+        };
+      }
+      normalizedGstin = gstCheck.normalized;
+    }
+  }
+
   return {
     isValid: true,
     data: {
@@ -161,6 +191,8 @@ export const validateProviderPayload = (data = {}) => {
       bio: (data.bio || '').trim(),
       experienceYears: data.experienceYears !== undefined ? data.experienceYears : 0,
       startingPrice: data.startingPrice !== undefined ? data.startingPrice : 0,
+      verificationType,
+      gstin: normalizedGstin,
     },
   };
 };

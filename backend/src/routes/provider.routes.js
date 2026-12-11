@@ -2,7 +2,8 @@ import { Router } from 'express';
 import * as providerController from '../controllers/provider.controller.js';
 import * as portfolioController from '../controllers/portfolio.controller.js';
 import * as availabilityController from '../controllers/availability.controller.js';
-import { upload } from '../middlewares/upload.middleware.js';
+import * as verificationController from '../controllers/verification.controller.js';
+import { upload, handleVerificationUpload } from '../middlewares/upload.middleware.js';
 import {
   authenticate,
   authenticateOptional,
@@ -131,6 +132,108 @@ router.put('/availability/:id', authenticate, requireProvider, availabilityContr
 router.delete('/availability/:id', authenticate, requireProvider, availabilityController.deleteAvailability);
 
 // ==============================================================================
+// 4B. PROVIDER VERIFICATION MANAGEMENT (PROVIDER ONLY - MUST PRECEDE /:id)
+// ==============================================================================
+
+/**
+ * @route   GET /api/providers/verification
+ * @desc    Retrieve authenticated provider's verification status, GSTIN/documents, and instructions
+ * @access  Protected (Provider only)
+ */
+router.get('/verification', authenticate, requireProvider, verificationController.getMyVerification);
+
+/**
+ * @route   POST /api/providers/verification/submit (and POST /api/providers/verification)
+ * @desc    Submit GSTIN or freelancer supporting documents for admin verification
+ * @access  Protected (Provider only)
+ */
+router.post(
+  '/verification/submit',
+  authenticate,
+  requireProvider,
+  handleVerificationUpload('fields'),
+  verificationController.submitMyVerification
+);
+router.post(
+  '/verification',
+  authenticate,
+  requireProvider,
+  handleVerificationUpload('fields'),
+  verificationController.submitMyVerification
+);
+
+/**
+ * @route   POST /api/providers/verification/resubmit
+ * @desc    Explicitly resubmit verification after RESUBMISSION_REQUIRED or REJECTED
+ * @access  Protected (Provider only)
+ */
+router.post(
+  '/verification/resubmit',
+  authenticate,
+  requireProvider,
+  handleVerificationUpload('fields'),
+  verificationController.resubmitMyVerification
+);
+
+/**
+ * @route   POST /api/providers/verification/documents
+ * @desc    Upload additional supporting documents (Freelancer)
+ * @access  Protected (Provider only)
+ */
+router.post(
+  '/verification/documents',
+  authenticate,
+  requireProvider,
+  handleVerificationUpload('fields'),
+  verificationController.uploadDocuments
+);
+
+/**
+ * @route   PUT /api/providers/verification/documents/:docId
+ * @route   PATCH /api/providers/verification/documents/:docId/replace
+ * @desc    Replace an existing verification document (ownership enforced)
+ * @access  Protected (Provider only)
+ */
+router.put(
+  '/verification/documents/:docId',
+  authenticate,
+  requireProvider,
+  handleVerificationUpload('single'),
+  verificationController.replaceDocument
+);
+router.patch(
+  '/verification/documents/:docId/replace',
+  authenticate,
+  requireProvider,
+  handleVerificationUpload('single'),
+  verificationController.replaceDocument
+);
+
+/**
+ * @route   DELETE /api/providers/verification/documents/:docId
+ * @desc    Remove/deactivate an uploaded verification document (ownership enforced)
+ * @access  Protected (Provider only)
+ */
+router.delete(
+  '/verification/documents/:docId',
+  authenticate,
+  requireProvider,
+  verificationController.deleteDocument
+);
+
+/**
+ * @route   GET /api/providers/verification/documents/:docId/url
+ * @desc    Generate a short-lived signed URL for viewing own verification document
+ * @access  Protected (Provider only)
+ */
+router.get(
+  '/verification/documents/:docId/url',
+  authenticate,
+  requireProvider,
+  verificationController.getMyDocumentSignedUrl
+);
+
+// ==============================================================================
 // 5. PUBLIC PROVIDER BROWSING & DETAILS
 // ==============================================================================
 
@@ -168,5 +271,12 @@ router.get('/:id/availability', providerController.getPublicProviderAvailability
  * @access  Public
  */
 router.get('/:id/unavailable-dates', availabilityController.getUnavailableDates);
+
+/**
+ * @route   GET /api/providers/:id/verification-status
+ * @desc    Public safe verification status summary (excludes GSTIN, docs, and admin remarks)
+ * @access  Public
+ */
+router.get('/:id/verification-status', verificationController.getPublicVerificationStatus);
 
 export default router;

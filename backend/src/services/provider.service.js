@@ -273,6 +273,7 @@ export const getPublicProviders = async ({
   const providerIds = providersList.map((p) => p.id);
   const servicesMap = new Map();
   const portfoliosMap = new Map();
+  const verificationsMap = new Map();
 
   if (providerIds.length > 0) {
     const { data: allServices } = await dbClient
@@ -296,10 +297,29 @@ export const getPublicProviders = async ({
       if (!portfoliosMap.has(p.provider_id)) portfoliosMap.set(p.provider_id, []);
       portfoliosMap.get(p.provider_id).push(p);
     });
+
+    try {
+      const { data: allVerifications } = await dbClient
+        .from('provider_verifications')
+        .select('provider_id, verification_type, verification_status')
+        .in('provider_id', providerIds);
+
+      (allVerifications || []).forEach((v) => {
+        verificationsMap.set(v.provider_id, v);
+      });
+    } catch {
+      // Safe fallback if migration not yet applied
+    }
   }
 
   const formattedProviders = providersList.map((p) =>
-    formatPublicProviderDTO(p, servicesMap.get(p.id) || [], portfoliosMap.get(p.id) || [])
+    formatPublicProviderDTO(
+      p,
+      servicesMap.get(p.id) || [],
+      portfoliosMap.get(p.id) || [],
+      [],
+      verificationsMap.get(p.id) || null
+    )
   );
 
   return {
@@ -376,7 +396,25 @@ export const getPublicProviderById = async (providerId, requestingUser = null) =
 
   const unavailableDates = (availabilities || []).map((a) => a.date);
 
-  return formatPublicProviderDTO(provider, services || [], portfolios || [], unavailableDates);
+  let publicVerification = null;
+  try {
+    const { data: verif } = await dbClient
+      .from('provider_verifications')
+      .select('verification_type, verification_status')
+      .eq('provider_id', provider.id)
+      .maybeSingle();
+    publicVerification = verif || null;
+  } catch {
+    // Safe fallback if migration not yet applied
+  }
+
+  return formatPublicProviderDTO(
+    provider,
+    services || [],
+    portfolios || [],
+    unavailableDates,
+    publicVerification
+  );
 };
 
 /**
