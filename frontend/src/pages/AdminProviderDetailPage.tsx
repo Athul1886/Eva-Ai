@@ -25,12 +25,11 @@ export const AdminProviderDetailPage: React.FC = () => {
     try {
       let raw: any = null;
       try {
-        const res: any = await providersApi.getById(id);
-        raw = res?.data || res?.provider || res;
-      } catch (publicErr: any) {
-        // Pending/rejected providers may only be accessible via admin endpoint
         const adminRes: any = await adminApi.getProviderById(id);
         raw = adminRes?.data?.provider || adminRes?.provider || adminRes?.data || adminRes;
+      } catch {
+        const res: any = await providersApi.getById(id);
+        raw = res?.data || res?.provider || res;
       }
       setProviderData(raw);
     } catch (err: any) {

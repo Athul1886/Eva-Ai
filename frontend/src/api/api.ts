@@ -15,6 +15,7 @@ import { GSTReviewDetails, ProviderVerification, PublicProviderVerification, Ver
 declare global {
   interface ImportMetaEnv {
     readonly VITE_API_URL?: string;
+    readonly VITE_API_BASE_URL?: string;
     [key: string]: any;
   }
   interface ImportMeta {
@@ -23,7 +24,11 @@ declare global {
 }
 
 const getBaseUrl = (): string => {
-  const envUrl = (import.meta as any).env?.VITE_API_URL || import.meta.env?.VITE_API_URL;
+  const envUrl =
+    (import.meta as any).env?.VITE_API_URL ||
+    import.meta.env?.VITE_API_URL ||
+    (import.meta as any).env?.VITE_API_BASE_URL ||
+    import.meta.env?.VITE_API_BASE_URL;
   if (envUrl && typeof envUrl === 'string') {
     return envUrl.trim().replace(/\/+$/, '');
   }

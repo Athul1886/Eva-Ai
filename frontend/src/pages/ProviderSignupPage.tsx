@@ -389,7 +389,48 @@ export const ProviderSignupPage: React.FC = () => {
       };
       setProviderSession(session);
 
-      // 6. Submit freelancer verification documents to dedicated backend endpoint using returned JWT
+      // 6. Ensure verification submission is persisted on dedicated backend endpoint
+      const registeredVerification =
+        res?.verification ||
+        res?.data?.verification ||
+        backendUser?.providerProfile?.verification ||
+        res?.provider?.verification;
+
+      if (
+        verificationType === 'GST_REGISTERED' &&
+        registeredVerification?.status !== 'PENDING'
+      ) {
+        if (!accessToken) {
+          throw new ApiError(
+            401,
+            'Account created, but no access token was returned to save GST verification. Please sign in and submit your GSTIN from your Provider Dashboard.'
+          );
+        }
+        try {
+          await providersApi.submitVerification(
+            {
+              verificationType: 'GST_REGISTERED',
+              gstin: gstin.trim().toUpperCase(),
+            },
+            accessToken
+          );
+        } catch (gstErr: any) {
+          setIsSubmitting(false);
+          const gstMsg =
+            gstErr instanceof ApiError
+              ? gstErr.message
+              : 'Your provider account was created, but saving GST verification details failed.';
+          setErrors((prev) => ({
+            ...prev,
+            submit: `${gstMsg} Please sign in to your Provider Dashboard to retry submitting your GSTIN.`,
+          }));
+          setTimeout(() => {
+            navigate('/provider/dashboard');
+          }, 2500);
+          return;
+        }
+      }
+
       if (verificationType === 'FREELANCER' && verificationDocs.length > 0) {
         if (!accessToken) {
           throw new ApiError(

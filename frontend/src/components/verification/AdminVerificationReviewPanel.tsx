@@ -351,6 +351,9 @@ export const AdminVerificationReviewPanel: React.FC<AdminVerificationReviewPanel
                     <p className="text-xs text-on-surface-variant">
                       Rep: {verification.providerName || providerName}
                     </p>
+                    <p className="text-[11px] text-outline mt-1">
+                      Submitted: {formatDate(verification.submittedAt)}
+                    </p>
                   </div>
 
                   <div>
