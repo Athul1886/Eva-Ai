@@ -30,6 +30,12 @@ const ProviderSchedulePage = lazy(() => import('./pages/ProviderSchedulePage'));
 const ProviderProfilePage = lazy(() => import('./pages/ProviderProfilePage'));
 const ProviderPortfolioPage = lazy(() => import('./pages/ProviderPortfolioPage'));
 
+// Admin Protected Experience (Lazy Loaded)
+import AdminLayout from './components/admin/AdminLayout';
+const AdminLoginPage = lazy(() => import('./pages/AdminLoginPage'));
+const AdminPendingRequestsPage = lazy(() => import('./pages/AdminPendingRequestsPage'));
+const AdminDashboardPage = lazy(() => import('./pages/AdminDashboardPage'));
+
 function PageLoadingFallback() {
   return (
     <div className="bg-surface min-h-[60vh] flex flex-col items-center justify-center text-on-surface p-8">
@@ -98,6 +104,18 @@ export function App() {
                 <Route path="schedule" element={<ProviderSchedulePage />} />
                 <Route path="profile" element={<ProviderProfilePage />} />
                 <Route path="portfolio" element={<ProviderPortfolioPage />} />
+              </Route>
+
+              {/* Admin Control Portal (Protected by AdminLayout) */}
+              <Route path="/admin/login" element={<AdminLoginPage />} />
+              <Route path="/login/admin" element={<AdminLoginPage />} />
+              <Route path="/admin" element={<AdminLayout />}>
+                <Route index element={<Navigate to="/admin/pending" replace />} />
+                <Route path="pending" element={<AdminPendingRequestsPage />} />
+                <Route path="pending-requests" element={<AdminPendingRequestsPage />} />
+                <Route path="providers/pending" element={<AdminPendingRequestsPage />} />
+                <Route path="providers" element={<AdminPendingRequestsPage />} />
+                <Route path="dashboard" element={<AdminDashboardPage />} />
               </Route>
 
               {/* Catch-all fallback */}

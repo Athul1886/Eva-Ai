@@ -1,4 +1,4 @@
-# Eva-Ai: Unified REST API Contract (Phase 6 Final Integration)
+  # Eva-Ai: Unified REST API Contract (Phase 6 Final Integration)
 
 > **Single Source of Truth for Frontend Integration**  
 > **Base URL (Local)**: `http://localhost:5000/api`  

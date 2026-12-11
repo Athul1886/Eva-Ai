@@ -88,11 +88,17 @@ export const LoginPage: React.FC = () => {
           </div>
 
           {/* New to Eva-Ai Register Link */}
-          <div className="text-center mt-12">
+          <div className="text-center mt-12 space-y-2">
             <p className="font-body-md text-body-md text-on-surface-variant">
               Don&apos;t have an account yet?{' '}
               <Link className="text-primary font-semibold hover:underline transition-colors" to="/signup">
                 Create Account
+              </Link>
+            </p>
+            <p className="font-body-sm text-xs text-on-surface-variant/70">
+              Platform administrator?{' '}
+              <Link className="text-primary/90 font-medium hover:underline transition-colors" to="/admin/login">
+                Access Admin Portal &rarr;
               </Link>
             </p>
           </div>
