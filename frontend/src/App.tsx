@@ -35,6 +35,7 @@ import AdminDashboardPage from './pages/AdminDashboardPage';
 import AdminUsersPage from './pages/AdminUsersPage';
 import AdminProvidersPage from './pages/AdminProvidersPage';
 import AdminProviderDetailPage from './pages/AdminProviderDetailPage';
+import ErrorBoundary from './components/common/ErrorBoundary';
 
 import { ThemeProvider } from './context/ThemeContext';
 
@@ -103,7 +104,18 @@ export function App() {
         </Route>
 
         {/* Admin Atelier Control Center (Protected by AdminLayout) */}
-        <Route path="/admin" element={<AdminLayout />}>
+        <Route
+          path="/admin"
+          element={
+            <ErrorBoundary
+              fallbackTitle="Admin Portal encountered an unexpected error"
+              backTo="/admin/dashboard"
+              backLabel="Return to Admin Dashboard"
+            >
+              <AdminLayout />
+            </ErrorBoundary>
+          }
+        >
           <Route index element={<Navigate to="/admin/dashboard" replace />} />
           <Route path="dashboard" element={<AdminDashboardPage />} />
           <Route path="users" element={<AdminUsersPage />} />

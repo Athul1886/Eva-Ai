@@ -161,6 +161,13 @@ export const AdminVerificationReviewPanel: React.FC<AdminVerificationReviewPanel
     setReviewError(null);
     setReviewSuccess(null);
 
+    if (verification?.status !== 'PENDING') {
+      setReviewError(
+        `Verification decisions can only be recorded while status is PENDING (current status: ${verification?.status || 'NOT_SUBMITTED'}).`
+      );
+      return;
+    }
+
     if ((action === 'REJECTED' || action === 'RESUBMISSION_REQUIRED') && !reasonInput.trim()) {
       setReviewError(
         action === 'REJECTED'
@@ -219,7 +226,15 @@ export const AdminVerificationReviewPanel: React.FC<AdminVerificationReviewPanel
     } catch (err: any) {
       setPendingReviewAction(null);
       if (err instanceof ApiError) {
-        setReviewError(err.message || 'Failed to record verification review.');
+        if (err.status === 409) {
+          setReviewError(
+            err.message ||
+              'This verification submission can no longer be reviewed in its current state. Refreshing latest status.'
+          );
+          await fetchVerificationDetails();
+        } else {
+          setReviewError(err.message || 'Failed to record verification review.');
+        }
       } else {
         setReviewError('Network error while updating verification review.');
       }
@@ -246,6 +261,15 @@ export const AdminVerificationReviewPanel: React.FC<AdminVerificationReviewPanel
   const isNotSubmitted =
     !verification ||
     (verification.status === 'NOT_SUBMITTED' && !verification.verificationType && !verification.id);
+  const canReview = verification?.status === 'PENDING';
+  const safeBusinessName =
+    typeof (verification?.businessName || businessName) === 'string'
+      ? verification?.businessName || businessName
+      : 'Business';
+  const safeProviderName =
+    typeof (verification?.providerName || providerName) === 'string'
+      ? verification?.providerName || providerName
+      : 'Not provided';
 
   return (
     <section className="p-6 sm:p-8 rounded-3xl bg-surface-container-high/60 backdrop-blur-xl border border-surface-container-highest/60 shadow-xl space-y-6">
@@ -346,10 +370,10 @@ export const AdminVerificationReviewPanel: React.FC<AdminVerificationReviewPanel
                       Provider / Business Name
                     </span>
                     <p className="text-sm font-bold text-on-surface mt-1">
-                      {verification.businessName || businessName}
+                      {safeBusinessName}
                     </p>
                     <p className="text-xs text-on-surface-variant">
-                      Rep: {verification.providerName || providerName}
+                      Rep: {safeProviderName}
                     </p>
                     <p className="text-[11px] text-outline mt-1">
                       Submitted: {formatDate(verification.submittedAt)}
@@ -652,74 +676,107 @@ export const AdminVerificationReviewPanel: React.FC<AdminVerificationReviewPanel
 
           {/* Admin Review Decision Panel */}
           <div className="p-5 rounded-2xl bg-surface-container-lowest/70 border border-surface-container-highest/80 space-y-4">
-            <h3 className="text-sm font-bold text-on-surface flex items-center gap-2">
-              <Icon name="gavel" className="text-primary text-[18px]" />
-              <span>Admin Verification Decision</span>
-            </h3>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-              <div>
-                <label className="block text-[11px] font-semibold text-outline uppercase tracking-wider mb-1.5">
-                  Rejection / Resubmission Reason{' '}
-                  <span className="text-secondary">(Required for Reject / Resubmission)</span>
-                </label>
-                <textarea
-                  rows={3}
-                  value={reasonInput}
-                  onChange={(e) => {
-                    setReasonInput(e.target.value);
-                    if (reviewError) setReviewError(null);
-                  }}
-                  placeholder="Provide clear reason if rejecting, or instructions for what documents to resubmit..."
-                  className="w-full p-3 rounded-xl bg-surface-container text-on-surface border border-surface-container-highest/60 focus:outline-none focus:border-primary resize-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-outline uppercase tracking-wider mb-1.5">
-                  Internal Admin Remarks (Optional)
-                </label>
-                <textarea
-                  rows={3}
-                  value={adminRemarks}
-                  onChange={(e) => setAdminRemarks(e.target.value)}
-                  placeholder="Internal review notes (not shown publicly to customers)..."
-                  className="w-full p-3 rounded-xl bg-surface-container text-on-surface border border-surface-container-highest/60 focus:outline-none focus:border-primary resize-none"
-                />
-              </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-on-surface flex items-center gap-2">
+                <Icon name="gavel" className="text-primary text-[18px]" />
+                <span>Admin Verification Decision</span>
+              </h3>
+              {!canReview && (
+                <span className="px-2.5 py-1 rounded-lg bg-surface-container text-outline border border-surface-container-highest text-[10px] font-bold uppercase tracking-wider">
+                  Decision Locked ({verification.status.replace('_', ' ')})
+                </span>
+              )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <button
-                type="button"
-                disabled={submittingReview}
-                onClick={() => handleInitiateReviewAction('VERIFIED')}
-                className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 shadow-[0_0_12px_rgba(16,185,129,0.25)] transition-all"
-              >
-                <Icon name="verified" className="text-[16px]" />
-                <span>Mark as Verified</span>
-              </button>
+            {!canReview ? (
+              <div className="p-4 rounded-xl bg-surface-container/70 border border-surface-container-highest/60 text-xs text-on-surface-variant flex items-start gap-2.5">
+                <Icon
+                  name={
+                    verification.status === 'VERIFIED'
+                      ? 'verified'
+                      : verification.status === 'RESUBMISSION_REQUIRED'
+                      ? 'hourglass_top'
+                      : 'info'
+                  }
+                  className="text-primary text-[18px] shrink-0 mt-0.5"
+                />
+                <p className="leading-relaxed">
+                  {verification.status === 'VERIFIED'
+                    ? 'This provider verification is already VERIFIED. Approval, rejection, and resubmission actions are disabled.'
+                    : verification.status === 'RESUBMISSION_REQUIRED'
+                    ? 'Resubmission has been requested. Admin review actions will re-enable automatically once the provider submits updated verification details (status returns to PENDING).'
+                    : verification.status === 'REJECTED'
+                    ? 'This verification submission is currently REJECTED. Admin review actions are disabled unless the provider submits a new resubmission.'
+                    : 'Admin verification decisions can only be performed when verification status is PENDING.'}
+                </p>
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-outline uppercase tracking-wider mb-1.5">
+                      Rejection / Resubmission Reason{' '}
+                      <span className="text-secondary">(Required for Reject / Resubmission)</span>
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={reasonInput}
+                      onChange={(e) => {
+                        setReasonInput(e.target.value);
+                        if (reviewError) setReviewError(null);
+                      }}
+                      placeholder="Provide clear reason if rejecting, or instructions for what documents to resubmit..."
+                      className="w-full p-3 rounded-xl bg-surface-container text-on-surface border border-surface-container-highest/60 focus:outline-none focus:border-primary resize-none"
+                    />
+                  </div>
 
-              <button
-                type="button"
-                disabled={submittingReview}
-                onClick={() => handleInitiateReviewAction('RESUBMISSION_REQUIRED')}
-                className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 shadow-[0_0_12px_rgba(245,158,11,0.25)] transition-all"
-              >
-                <Icon name="refresh" className="text-[16px]" />
-                <span>Request Resubmission</span>
-              </button>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-outline uppercase tracking-wider mb-1.5">
+                      Internal Admin Remarks (Optional)
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={adminRemarks}
+                      onChange={(e) => setAdminRemarks(e.target.value)}
+                      placeholder="Internal review notes (not shown publicly to customers)..."
+                      className="w-full p-3 rounded-xl bg-surface-container text-on-surface border border-surface-container-highest/60 focus:outline-none focus:border-primary resize-none"
+                    />
+                  </div>
+                </div>
 
-              <button
-                type="button"
-                disabled={submittingReview}
-                onClick={() => handleInitiateReviewAction('REJECTED')}
-                className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 shadow-[0_0_12px_rgba(244,63,94,0.25)] transition-all"
-              >
-                <Icon name="cancel" className="text-[16px]" />
-                <span>Reject</span>
-              </button>
-            </div>
+                <div className="flex flex-wrap items-center gap-3 pt-1">
+                  <button
+                    type="button"
+                    disabled={submittingReview}
+                    onClick={() => handleInitiateReviewAction('VERIFIED')}
+                    className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 shadow-[0_0_12px_rgba(16,185,129,0.25)] transition-all"
+                  >
+                    <Icon name="verified" className="text-[16px]" />
+                    <span>Mark as Verified</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={submittingReview}
+                    onClick={() => handleInitiateReviewAction('RESUBMISSION_REQUIRED')}
+                    className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 shadow-[0_0_12px_rgba(245,158,11,0.25)] transition-all"
+                  >
+                    <Icon name="refresh" className="text-[16px]" />
+                    <span>Request Resubmission</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={submittingReview}
+                    onClick={() => handleInitiateReviewAction('REJECTED')}
+                    className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 shadow-[0_0_12px_rgba(244,63,94,0.25)] transition-all"
+                  >
+                    <Icon name="cancel" className="text-[16px]" />
+                    <span>Reject</span>
+                  </button>
+                </div>
+              </>
+            )}
           </div>
 
           {/* Audit Logs */}

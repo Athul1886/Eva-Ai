@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import AdminHeader from './AdminHeader';
+import ErrorBoundary from '../common/ErrorBoundary';
 import {
   getAdminSession,
   verifyAdminSession,
@@ -107,7 +108,14 @@ export const AdminLayout: React.FC = () => {
 
       {/* Main Content Area */}
       <main className="flex-1 flex flex-col pt-20">
-        <Outlet context={{ session }} />
+        <ErrorBoundary
+          resetKey={location.pathname}
+          fallbackTitle="Admin view encountered an unexpected rendering error"
+          backTo="/admin/dashboard"
+          backLabel="Back to Admin Dashboard"
+        >
+          <Outlet context={{ session }} />
+        </ErrorBoundary>
       </main>
     </div>
   );

@@ -3,6 +3,21 @@ import { useParams, Link } from 'react-router-dom';
 import Icon from '../components/common/Icon';
 import { providersApi, adminApi, ApiError } from '../api/api';
 import AdminVerificationReviewPanel from '../components/verification/AdminVerificationReviewPanel';
+import {
+  extractApprovalStatus,
+  extractBusinessName,
+  extractCategory,
+  extractDescription,
+  extractEmail,
+  extractFullName,
+  extractLocation,
+  extractPackages,
+  extractPhone,
+  extractPortfolioImages,
+  extractProfileImage,
+  extractStartingPrice,
+  extractYearsExperience,
+} from '../utils/adminProviderNormalizer';
 
 export const AdminProviderDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -144,102 +159,29 @@ export const AdminProviderDetailPage: React.FC = () => {
     );
   }
 
-  // Extract fields from providerData carefully
-  const businessName =
-    providerData.businessName ||
-    providerData.business_name ||
-    providerData.name ||
-    providerData.fullName ||
-    'Unnamed Business';
-
-  const providerName =
-    providerData.fullName ||
-    providerData.full_name ||
-    providerData.manager ||
-    providerData.contactDemo?.manager ||
-    'Not provided';
-
-  const email =
-    providerData.email ||
-    providerData.contactDemo?.email ||
-    'Not provided';
-
-  const phone =
-    providerData.phone ||
-    providerData.contactDemo?.phone ||
-    'Not provided';
-
-  const category =
-    providerData.category ||
-    providerData.serviceCategory ||
-    providerData.categoryName ||
-    'Not provided';
-
-  const location =
-    providerData.location ||
-    providerData.address ||
-    providerData.contactDemo?.address ||
-    'Not provided';
-
-  const yearsExperience =
-    providerData.yearsExperience ??
-    providerData.years_experience ??
-    providerData.experience ??
-    'Not provided';
-
-  const startingPrice =
-    providerData.startingPrice ??
-    providerData.starting_price ??
-    providerData.price ??
-    providerData.basePrice ??
-    'Not provided';
-
-  const description =
-    providerData.description ||
-    providerData.about ||
-    'Not provided';
-
-  const approvalStatus = (
-    providerData.approvalStatus ||
-    providerData.approval_status ||
-    providerData.status ||
-    'PENDING'
-  ).toUpperCase();
+  // Extract fields defensively from providerData (never expose raw objects to JSX)
+  const businessName = extractBusinessName(providerData, 'Unnamed Business');
+  const avatarInitial = (businessName.trim().charAt(0) || 'P').toUpperCase();
+  const providerName = extractFullName(providerData, 'Not provided');
+  const email = extractEmail(providerData, 'Not provided');
+  const phone = extractPhone(providerData, 'Not provided');
+  const category = extractCategory(providerData, 'Not provided');
+  const location = extractLocation(providerData, 'Not provided');
+  const yearsExperience = extractYearsExperience(providerData, 'Not provided');
+  const startingPrice = extractStartingPrice(providerData, 'Not provided');
+  const description = extractDescription(providerData, 'Not provided');
+  const approvalStatus = extractApprovalStatus(providerData, 'PENDING');
 
   const isActive =
     providerData.isActive !== undefined
-      ? providerData.isActive
+      ? Boolean(providerData.isActive)
       : providerData.is_active !== undefined
-        ? providerData.is_active
+        ? Boolean(providerData.is_active)
         : true;
 
-  const profileImage =
-    providerData.profileImage ||
-    providerData.profile_image ||
-    providerData.image ||
-    providerData.avatar;
-
-  // Portfolio images
-  const portfolioImages: string[] = Array.isArray(providerData.portfolioImages)
-    ? providerData.portfolioImages
-    : Array.isArray(providerData.portfolio_images)
-      ? providerData.portfolio_images
-      : Array.isArray(providerData.images)
-        ? providerData.images
-        : Array.isArray(providerData.categoryData?.portfolioImages)
-          ? providerData.categoryData.portfolioImages
-          : [];
-
-  // Packages / Services
-  const packages: any[] = Array.isArray(providerData.packages)
-    ? providerData.packages
-    : Array.isArray(providerData.categoryData?.packageInfo)
-      ? providerData.categoryData.packageInfo
-      : Array.isArray(providerData.services)
-        ? providerData.services.map((s: any) =>
-            typeof s === 'string' ? { name: s, price: 0 } : s
-          )
-        : [];
+  const profileImage = extractProfileImage(providerData);
+  const portfolioImages = extractPortfolioImages(providerData);
+  const packages = extractPackages(providerData);
 
   const getStatusBadge = (status: string) => {
     switch (status) {
@@ -342,7 +284,7 @@ export const AdminProviderDetailPage: React.FC = () => {
               />
             ) : (
               <div className="w-24 h-24 rounded-3xl bg-primary/10 border-2 border-primary/20 text-primary font-bold flex items-center justify-center text-3xl shadow-xl">
-                {businessName.charAt(0).toUpperCase()}
+                {avatarInitial}
               </div>
             )}
 
