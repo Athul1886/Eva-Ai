@@ -269,6 +269,25 @@ const runLiveE2ETests = async () => {
     check('HTTP Regression: GET /api/providers public catalog -> 200', pubCatalogPre.status === 200);
 
     if (migrationMissing) {
+      const noSilentGstDrop = await apiJson(baseUrl, '/auth/register/provider', {
+        method: 'POST',
+        body: {
+          fullName: 'Rollback GST Owner',
+          businessName: 'Rollback GST Hall',
+          email: `rollback.gst.pre.${sfx}@eva.ai`,
+          password,
+          phone: '+91 98470 00096',
+          location: 'Kochi',
+          category: 'Venue',
+          verificationType: 'GST_REGISTERED',
+          gstin: '32AABCR1234F1Z5',
+        },
+      });
+      check(
+        'HTTP Integrity: GST signup fails loudly (500) & rolls back when verification table missing',
+        noSilentGstDrop.status === 500
+      );
+
       console.log('\n[SKIPPED - MIGRATION REQUIRED]');
       console.log('The SQL migration backend/src/db/migrations/20261210_provider_verification.sql has not yet been applied in Supabase.');
       console.log('Details:', verifTableErr?.message || docTableErr?.message || logTableErr?.message);

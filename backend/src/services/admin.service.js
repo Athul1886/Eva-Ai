@@ -187,8 +187,8 @@ export const getAdminProviderById = async (providerId) => {
   let verification = null;
   try {
     verification = await adminGetVerificationDetails(provider.id);
-  } catch {
-    // Safe fallback if migration not yet applied
+  } catch (verifErr) {
+    console.warn('[AdminService] Could not load verification details for provider:', verifErr?.message);
   }
 
   return {

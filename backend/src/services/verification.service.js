@@ -45,7 +45,33 @@ export const resolveProviderProfile = async (dbClient, identifier) => {
     throw error;
   }
 
-  return data;
+  if (data) {
+    return data;
+  }
+
+  // Fallback: allow passing provider_verifications.id directly
+  const { data: verifRow } = await dbClient
+    .from('provider_verifications')
+    .select('provider_id')
+    .eq('id', identifier)
+    .maybeSingle();
+
+  if (verifRow?.provider_id) {
+    const { data: byVerif, error: byVerifErr } = await dbClient
+      .from('provider_profiles')
+      .select(
+        'id, user_id, business_name, city, approval_status, primary_category:categories(id, name, slug), user:users!user_id(id, full_name, email, phone)'
+      )
+      .eq('id', verifRow.provider_id)
+      .maybeSingle();
+
+    if (byVerifErr) {
+      throw byVerifErr;
+    }
+    return byVerif;
+  }
+
+  return null;
 };
 
 const extractProviderMeta = (provider) => {

@@ -396,7 +396,22 @@ export const registerProvider = async ({
       .maybeSingle();
 
     if (verifErr) {
-      console.warn('[AuthService] Could not initialize provider verification during signup:', verifErr.message);
+      console.error('[AuthService] Failed to persist provider verification during signup:', verifErr.message);
+      if (isGst) {
+        // Never silently succeed on GST registration if verification persistence failed
+        await dbClient.from('provider_profiles').delete().eq('id', providerProfile.id);
+        await dbClient.from('users').delete().eq('id', authUser.id);
+        if (adminClient?.auth?.admin) {
+          await adminClient.auth.admin.deleteUser(authUser.id).catch(() => {});
+        }
+        const error = new Error(
+          'Failed to save GST verification details. Please ensure database verification tables are migrated: ' +
+            verifErr.message
+        );
+        error.statusCode = 500;
+        throw error;
+      }
+      console.warn('[AuthService] Could not initialize freelancer verification draft during signup:', verifErr.message);
     } else if (verifRow) {
       initialVerification = {
         id: verifRow.id,
@@ -483,6 +498,7 @@ export const registerProvider = async ({
         verification: initialVerification || undefined,
       },
     },
+    verification: initialVerification || undefined,
   };
 };
 
